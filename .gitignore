@@ -1,0 +1,7 @@
+/build/
+/out/
+/assets/
+/AGENTS.md
+/.vs/
+/CMakeUserPresets.json
+__pycache__/
