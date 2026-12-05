@@ -37,7 +37,7 @@ public:
     void shutdown();
     bool visible() const;
     void mute();
-    void setDesktopContext(std::string poseLabel, bool classroomBackground);
+    void setDesktopContext(std::string poseLabel);
     void tick(std::size_t outfit);
     std::vector<PetAction> takeActions();
     std::optional<RECT> destination() const;

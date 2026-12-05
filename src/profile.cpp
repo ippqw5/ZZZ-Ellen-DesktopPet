@@ -166,7 +166,6 @@ DesktopSettings loadDesktopSettings(const CharacterSpec& character, const Profil
     result.topmost = window.value("topmost", true);
     result.clickThrough = window.value("mousePassthrough", false);
     result.showFps = window.value("showFps", false);
-    result.classroomBackground = window.value("classroomBackground", false);
     result.avatarPerspective = window.value("avatarPerspective", true);
     result.chatEnabled = window.value("chatEnabled", false);
     result.voiceInputEnabled = window.value("voiceInputEnabled", false);
@@ -182,13 +181,6 @@ DesktopSettings loadDesktopSettings(const CharacterSpec& character, const Profil
         if (value >= DesktopSettings::minAvatarScale && value <= DesktopSettings::maxAvatarScale)
             result.avatarScale = value;
     }
-    const auto camDist = window.find("classroomCameraDistance");
-    if (camDist != window.end() && camDist->is_number()) {
-        const auto value = camDist->get<float>();
-        if (value >= DesktopSettings::minClassroomCameraDistance &&
-            value <= DesktopSettings::maxClassroomCameraDistance)
-            result.classroomCameraDistance = value;
-    }
     const auto hotkeys = readObject(profile.find(hotkeyFile));
     result.menu = decode(hotkeys.value("menu", Json{}), result.menu);
     result.voice = decode(hotkeys.value("voice", Json{}), result.voice);
@@ -201,8 +193,7 @@ void saveWindowSettings(const CharacterSpec& character, const ProfilePaths& prof
         {{"topmost", settings.topmost}, {"mousePassthrough", settings.clickThrough},
          {"outfit", std::string(character.outfit(settings.outfit).id)},
          {"frameRateLimit", settings.frameRateLimit}, {"avatarScale", settings.avatarScale},
-         {"classroomCameraDistance", settings.classroomCameraDistance},
-         {"showFps", settings.showFps}, {"classroomBackground", settings.classroomBackground},
+         {"showFps", settings.showFps},
          {"avatarPerspective", settings.avatarPerspective},
          {"chatEnabled", settings.chatEnabled},
          {"voiceInputEnabled", settings.voiceInputEnabled},

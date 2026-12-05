@@ -126,9 +126,8 @@ void checkAnimationTimer(const DesktopPlayback& playback)
     const auto elapsed = playback.lastFrame - first;
     if (elapsed < playback.frameInterval() * frames)
         throw std::runtime_error("Desktop animation exceeded its configured frame rate");
-    std::printf("%s: animation timer presented %d frames at %.1f FPS (limit %d)\n",
-        playback.settings.classroomBackground ? "ClassroomCircle" : "DirectComposition", frames,
-        frames / std::chrono::duration<double>(elapsed).count(), playback.settings.frameRateLimit);
+    std::printf("DirectComposition: animation timer presented %d frames at %.1f FPS (limit %d)\n",
+        frames, frames / std::chrono::duration<double>(elapsed).count(), playback.settings.frameRateLimit);
 }
 
 void checkPickupBlend(Scene& scene)
@@ -219,7 +218,7 @@ void checkStateSwitches(HWND window, DesktopPlayback& playback)
     if (!playback.requestedSeated) command(toggleRest);
     const double tSitStart = playback.elapsed();
     playback.lastSeatSeconds = tSitStart;
-    playback.move(window, tSitStart + Scene::classroomTransitionDuration + 0.1);
+    playback.move(window, tSitStart + Scene::seatTransitionDuration + 0.1);
     const auto after = origin();
     if (!playback.displayedSeated || before.x != after.x || before.y != after.y ||
         clientSize(window) != avatarClientSize)
@@ -245,7 +244,7 @@ void checkStateSwitches(HWND window, DesktopPlayback& playback)
         command(playSeated);
         const double tManualSit = playback.elapsed();
         playback.lastSeatSeconds = tManualSit;
-        playback.move(window, tManualSit + Scene::classroomTransitionDuration + 0.1);
+        playback.move(window, tManualSit + Scene::seatTransitionDuration + 0.1);
         if (!playback.displayedSeated || playback.manualIdle || !playback.manualRestLocked)
             throw std::runtime_error("Selecting seated from the action menu did not enter rest");
         command(stopMotion);
@@ -254,7 +253,7 @@ void checkStateSwitches(HWND window, DesktopPlayback& playback)
         command(playSeated);
         const double tReSit = playback.elapsed();
         playback.lastSeatSeconds = tReSit;
-        playback.move(window, tReSit + Scene::classroomTransitionDuration + 0.1);
+        playback.move(window, tReSit + Scene::seatTransitionDuration + 0.1);
         std::puts("Manual motions: verified all four clips, seated action, and auto-cycle resume");
     }
 
@@ -296,7 +295,7 @@ void checkStateSwitches(HWND window, DesktopPlayback& playback)
     command(toggleRest);
     const double tStandStart = playback.resumeAt + .02;
     playback.lastSeatSeconds = tStandStart;
-    playback.move(window, tStandStart + Scene::classroomTransitionDuration + 0.1);
+    playback.move(window, tStandStart + Scene::seatTransitionDuration + 0.1);
     if (playback.displayedSeated || playback.getScene(false).scene.outfit() == outfit)
         throw std::runtime_error("Standing up did not retain the selected outfit");
     checkDesktop(playback);
@@ -623,7 +622,7 @@ void checkEventVoices(DesktopPlayback& playback, const std::filesystem::path& li
     const auto& active = playback.getScene(playback.displayedSeated);
     const auto head = active.scene.headTarget();
     if (!head) throw std::runtime_error("The displayed rig has no head interaction anchor");
-    const auto projected = playback.renderer.projectHead(*head, active.gpuIndex, playback.settings.classroomBackground);
+    const auto projected = playback.renderer.projectHead(*head, active.gpuIndex);
     const auto canvas = playback.canvasSize();
     if (projected[0] <= 0 || projected[0] >= canvas.width || projected[1] <= 0 ||
         projected[1] >= canvas.height || projected[2] < 10)
@@ -697,54 +696,52 @@ void checkEventVoices(DesktopPlayback& playback, const std::filesystem::path& li
     std::puts("Ellen voice: verified output, mouth animation, head pat, pickup/drop, cooldowns, outfit change, and reload");
 }
 
-void verifyCircularAlphaAndRegion(HWND window, const DesktopPlayback& playback)
+unsigned verifyTransparentAlphaAndRegion(HWND window, const DesktopPlayback& playback, const char* label)
 {
     const auto pixels = playback.renderer.readPixels();
-    if (pixels.width != pixels.height || pixels.width < 320)
-        throw std::runtime_error("Circular classroom render target must be a physical-pixel square");
-    const float cx = pixels.width * 0.5f;
-    const float cy = pixels.height * 0.5f;
-    const float radius = std::min(pixels.width, pixels.height) * 0.49f;
+    if (pixels.width < 320 || pixels.height < 320)
+        throw std::runtime_error(std::string(label) + ": render target is unexpectedly small");
+    const auto alphaAt = [&](int x, int y) {
+        return pixels.rgba[(std::size_t(y) * pixels.width + x) * 4 + 3];
+    };
+    if (alphaAt(0, 0) != 0 || alphaAt(pixels.width - 1, 0) != 0 ||
+        alphaAt(0, pixels.height - 1) != 0 || alphaAt(pixels.width - 1, pixels.height - 1) != 0)
+        throw std::runtime_error(std::string(label) + ": transparent corners should have zero alpha");
 
     const auto region = CreateRectRgn(0, 0, 0, 0);
-    if (!region) throw std::runtime_error("Could not allocate hit region for circular classroom verification");
+    if (!region) throw std::runtime_error("Could not allocate hit region for transparent verification");
     const auto kind = GetWindowRgn(window, region);
 
-    unsigned centerOpaque = 0, rimPartial = 0, outsideTransparent = 0, regionErrors = 0;
+    unsigned transparent = 0, partial = 0, opaque = 0, regionErrors = 0;
     for (int y = 0; y < pixels.height; ++y) {
         for (int x = 0; x < pixels.width; ++x) {
-            const float dist = std::hypot((x + 0.5f) - cx, (y + 0.5f) - cy);
-            const float normDist = dist / radius;
-            const auto alpha = pixels.rgba[(std::size_t(y) * pixels.width + x) * 4 + 3];
-            if (normDist <= 0.62f) {
-                if (alpha == 255) ++centerOpaque;
-            } else if (normDist >= 0.72f && normDist <= 0.96f) {
-                if (alpha > 0 && alpha < 255) ++rimPartial;
-            } else if (normDist >= 1.02f) {
-                if (alpha != 0) throw std::runtime_error("Pixel outside circular classroom boundary has non-zero alpha");
-                ++outsideTransparent;
-            }
+            const auto alpha = alphaAt(x, y);
+            if (alpha == 0) ++transparent;
+            else if (alpha == 255) ++opaque;
+            else ++partial;
             const auto pt = playback.canvasToClient(x, y);
             const bool inRgn = PtInRegion(region, pt.x, pt.y) != FALSE;
             if (inRgn != (alpha != 0)) ++regionErrors;
         }
     }
     DeleteObject(region);
-    if (kind == ERROR || centerOpaque < 10000 || rimPartial < 5000 || outsideTransparent < 10000 || regionErrors > 0)
-        throw std::runtime_error("Circular classroom post-process failed alpha rim or click-through hit region verification");
+    if (kind == ERROR || transparent < 1000 || opaque < 1000 || partial < 50 || regionErrors > 0)
+        throw std::runtime_error(std::string(label) + ": failed transparent alpha or hit-region verification");
+    return opaque;
 }
 
-void checkClassroom(HWND window, DesktopPlayback& playback)
+void checkUnifiedSeat(HWND window, DesktopPlayback& playback)
 {
     const auto outfitBefore = playback.outfit;
+    const bool perspBefore = playback.settings.avatarPerspective;
     for (std::size_t testedOutfit = 0; testedOutfit < playback.character.outfits.size(); ++testedOutfit) {
         SendMessageW(window, WM_COMMAND, wearOutfitBase + UINT(testedOutfit), 0);
         if (playback.outfit != testedOutfit)
-            throw std::runtime_error("Could not switch outfit for unified transition & classroom background test");
+            throw std::runtime_error("Could not switch outfit for unified stand/sit test");
 
-        // Start with classroom background OFF at standing endpoint (t = 0)
-        if (playback.settings.classroomBackground)
-            SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
+        // Ensure we start in perspective mode at standing endpoint (t = 0, chair hidden)
+        if (!playback.settings.avatarPerspective)
+            SendMessageW(window, WM_COMMAND, togglePerspective, 0);
         playback.manualIdle.reset();
         playback.manualRestLocked = false;
         playback.autoIdleOffset = 0.0;
@@ -752,15 +749,13 @@ void checkClassroom(HWND window, DesktopPlayback& playback)
         playback.seatTransition = 0.0;
         playback.lastSeatSeconds = 0.0;
         playback.move(window, 0.0);
-        if (playback.settings.classroomBackground || playback.displayedSeated ||
+        if (playback.displayedSeated || playback.getUnifiedScene().scene.showSeatedProps() ||
             clientSize(window) != avatarClientSize)
             throw std::runtime_error("Initial transparent standing state is invalid");
         const auto transparentStand = playback.renderer.readPixels();
-        const auto standAreaOff = playback.renderer.renderArea();
-        const auto headStanding = playback.getUnifiedScene().scene.headTarget().value().center;
-        const auto camStanding = playback.getUnifiedScene().scene.classroomCamera().value().position;
-        const auto headProjOff = playback.renderer.projectHead(
-            playback.getUnifiedScene().scene.headTarget().value(), playback.getUnifiedScene().gpuIndex, false);
+        const unsigned standOpaque = verifyTransparentAlphaAndRegion(window, playback, "standing");
+        const auto camStanding = playback.getUnifiedScene().scene.unifiedCamera().value().position;
+
         if (!playback.standingAssets.empty()) {
             // Verify standing idle auto-cycles motions and automatically enters seated rest on slot 4 (120-150s).
             playback.move(window, 35.0);
@@ -780,30 +775,24 @@ void checkClassroom(HWND window, DesktopPlayback& playback)
             playback.lastSeatSeconds = 0.0;
             playback.move(window, 0.0);
         }
-        // Toggle classroom background ON at standing and verify identical camera framing (zero view jump).
-        SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
-        const auto standAreaOn = playback.renderer.renderArea();
-        const auto headProjOn = playback.renderer.projectHead(
-            playback.getUnifiedScene().scene.headTarget().value(), playback.getUnifiedScene().gpuIndex, true);
-        const float maxHeadJump = playback.settings.avatarPerspective ? 0.5f : 48.f;
-        if (standAreaOn != standAreaOff ||
-            std::hypot(headProjOn[0] - headProjOff[0], headProjOn[1] - headProjOff[1]) > maxHeadJump)
-            throw std::runtime_error("Toggling classroom background changed camera view or avatar framing");
-        SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
-        playback.lastSeatSeconds = 0.0;
-        playback.move(window, 0.0);
 
-        // Start sit transition (forward along frames 1..110) and step to mid-transition
+        // Start sit transition (forward along frames 1..110): chair appears immediately as transition begins
         SendMessageW(window, WM_KEYDOWN, VK_SPACE, 0);
         if (!playback.requestedSeated)
             throw std::runtime_error("Spacebar did not start unified sit transition");
+        playback.move(window, 0.05);
+        const unsigned earlySitOpaque = verifyTransparentAlphaAndRegion(window, playback, "early-sit");
+        if (earlySitOpaque <= standOpaque + 2000)
+            throw std::runtime_error("Chair did not appear when leaving standing pose into sit transition");
+
         for (int step = 1; step <= 6; ++step) playback.move(window, step * 0.20);
         const double midPhase = playback.seatTransition;
         const auto headMid = playback.getUnifiedScene().scene.headTarget().value().center;
-        const auto camMid = playback.getUnifiedScene().scene.classroomCamera().value().position;
+        const auto camMid = playback.getUnifiedScene().scene.unifiedCamera().value().position;
         const auto transparentMid = playback.renderer.readPixels();
-        if (midPhase < 1.3 || midPhase > Scene::classroomTransitionDuration - 0.15 || transparentMid.rgba == transparentStand.rgba)
+        if (midPhase < 1.3 || midPhase > Scene::seatTransitionDuration - 0.15 || transparentMid.rgba == transparentStand.rgba)
             throw std::runtime_error("Unified stand-to-sit transition did not advance smoothly");
+        verifyTransparentAlphaAndRegion(window, playback, "mid-transition");
 
         // Reverse mid-transition and verify zero teleport at reversal frame and smooth backward motion
         SendMessageW(window, WM_KEYDOWN, VK_SPACE, 0);
@@ -818,53 +807,56 @@ void checkClassroom(HWND window, DesktopPlayback& playback)
         if (playback.seatTransition >= midPhase)
             throw std::runtime_error("Reversed unified transition did not move backward toward standing");
 
-        // Toggle classroom background ON mid-transition and verify neither transition clock nor outfit resets
-        const double phaseBeforeBgToggle = playback.seatTransition;
-        SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
-        if (!playback.settings.classroomBackground || playback.outfit != testedOutfit ||
-            std::abs(playback.seatTransition - phaseBeforeBgToggle) > 1e-4)
-            throw std::runtime_error("Toggling classroom background ON reset transition progress or changed outfit");
-        verifyCircularAlphaAndRegion(window, playback);
-
-        // Resume forward transition to seated endpoint (frame 110) with classroom background ON
+        // Resume forward transition to seated endpoint (frame 110): chair + lollipop shown, transparent background
         SendMessageW(window, WM_COMMAND, toggleRest, 0);
-        for (int step = 1; step <= 15; ++step) playback.move(window, 1.40 + step * 0.20);
-        if (std::abs(playback.seatTransition - Scene::classroomTransitionDuration) > 1e-4 || !playback.displayedSeated)
-            throw std::runtime_error("Unified transition did not pause at the seated endpoint");
-        verifyCircularAlphaAndRegion(window, playback);
-        const auto circleSeatedImage = playback.renderer.readPixels();
-        const auto camSeated = playback.getUnifiedScene().scene.classroomCamera().value().position;
+        for (int step = 1; step <= 16; ++step) playback.move(window, 1.40 + step * 0.20);
+        if (std::abs(playback.seatTransition - Scene::seatTransitionDuration) > 1e-4 ||
+            !playback.displayedSeated || !playback.getUnifiedScene().scene.showSeatedProps())
+            throw std::runtime_error("Unified transition did not pause at the seated endpoint with seated props visible");
+        verifyTransparentAlphaAndRegion(window, playback, "seated-perspective");
+        const auto seatedPerspImage = playback.renderer.readPixels();
+        const auto camSeated = playback.getUnifiedScene().scene.unifiedCamera().value().position;
         if (std::hypot(camSeated[0] - camStanding[0], camSeated[1] - camStanding[1], camSeated[2] - camStanding[2]) < 2.0f ||
             std::hypot(camMid[0] - camStanding[0], camMid[1] - camStanding[1], camMid[2] - camStanding[2]) < 0.5f)
-            throw std::runtime_error("Classroom camera did not orbit from window side to bookcase side");
+            throw std::runtime_error("Unified camera did not orbit smoothly between standing and seated poses");
 
-        // Verify independent curtain motion while paused at the seated endpoint
-        playback.move(window, 5.20);
-        const auto circleSeatedBreeze = playback.renderer.readPixels();
-        if (circleSeatedBreeze.rgba == circleSeatedImage.rgba)
-            throw std::runtime_error("Curtain breeze stopped while paused at the seated endpoint");
+        // Verify seated idle motion continues while paused at seated endpoint
+        playback.move(window, 5.40);
+        const auto seatedIdleImage = playback.renderer.readPixels();
+        if (seatedIdleImage.rgba == seatedPerspImage.rgba)
+            throw std::runtime_error("Seated idle motion stopped while paused at the seated endpoint");
 
-        // Toggle classroom background OFF while seated and verify neither pose nor outfit resets
-        SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
-        if (playback.settings.classroomBackground || playback.outfit != testedOutfit ||
-            std::abs(playback.seatTransition - Scene::classroomTransitionDuration) > 1e-4 || !playback.displayedSeated)
-            throw std::runtime_error("Toggling classroom background OFF reset seated pose or changed outfit");
+        // Verify Ortho <-> Perspective toggle at seated pose
+        SendMessageW(window, WM_COMMAND, togglePerspective, 0);
+        if (playback.settings.avatarPerspective)
+            throw std::runtime_error("Could not switch to orthographic camera");
+        verifyTransparentAlphaAndRegion(window, playback, "seated-ortho");
+        const auto seatedOrthoImage = playback.renderer.readPixels();
+        if (seatedOrthoImage.rgba == seatedIdleImage.rgba)
+            throw std::runtime_error("Switching to orthographic camera did not update the rendered projection");
+        SendMessageW(window, WM_COMMAND, togglePerspective, 0);
+        if (!playback.settings.avatarPerspective)
+            throw std::runtime_error("Could not restore perspective camera");
 
-        // Transition back to standing (110 -> 1) with background OFF
+        // Transition back to standing (110 -> 1) and confirm chair hides cleanly again
         SendMessageW(window, WM_COMMAND, toggleRest, 0);
-        for (int step = 1; step <= 20; ++step) playback.move(window, 5.20 + step * 0.20);
-        if (playback.seatTransition > 1e-4 || playback.displayedSeated)
+        for (int step = 1; step <= 20; ++step) playback.move(window, 5.40 + step * 0.20);
+        if (playback.seatTransition > 1e-4 || playback.displayedSeated ||
+            playback.getUnifiedScene().scene.showSeatedProps())
             throw std::runtime_error("Unified transition did not return smoothly to standing");
+        const unsigned stoodBackUpOpaque = verifyTransparentAlphaAndRegion(window, playback, "stood-back-up");
+        if (stoodBackUpOpaque >= earlySitOpaque - 1000)
+            throw std::runtime_error("Chair did not hide cleanly after standing back up");
 
-        std::printf("Unified stand-seat & circular classroom verified for %s outfit\n",
-            std::string(playback.character.outfit(testedOutfit).id).c_str());
+        std::printf("Unified transparent stand/sit/chair verified for %s outfit (stand=%u px, chair-on=%u px, stood-up=%u px)\n",
+            std::string(playback.character.outfit(testedOutfit).id).c_str(),
+            standOpaque, earlySitOpaque, stoodBackUpOpaque);
     }
 
     SendMessageW(window, WM_COMMAND, wearOutfitBase + UINT(outfitBefore), 0);
+    if (playback.settings.avatarPerspective != perspBefore)
+        SendMessageW(window, WM_COMMAND, togglePerspective, 0);
     playback.settings.frameRateLimit = 60;
-    SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
-    checkAnimationTimer(playback);
-    SendMessageW(window, WM_COMMAND, toggleClassroom, 0);
     playback.requestedSeated = false;
     playback.seatTransition = 0.0;
     playback.lastSeatSeconds = 0.0;
@@ -872,6 +864,6 @@ void checkClassroom(HWND window, DesktopPlayback& playback)
     checkAnimatedHitRegion(window, playback);
     checkPoseScale(playback);
     checkAnimationTimer(playback);
-    std::puts("Classroom & unified transition smoke: verified both outfits, mid-transition reversal, circular blur/alpha fade, hit region, and background toggle preservation");
+    std::puts("Unified transparent stand/sit smoke: verified both outfits, chair hide/show, lollipop, mid-transition reversal, ortho/perspective, and hit region");
 }
 } // namespace zzz

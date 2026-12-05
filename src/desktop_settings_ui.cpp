@@ -106,8 +106,7 @@ void DesktopPlayback::applySettings()
     if (!settingsError.empty()) return;
     try {
         if (draft.frameRateLimit != settings.frameRateLimit || draft.avatarScale != settings.avatarScale ||
-            draft.classroomCameraDistance != settings.classroomCameraDistance ||
-            draft.showFps != settings.showFps || draft.classroomBackground != settings.classroomBackground ||
+            draft.showFps != settings.showFps ||
             draft.avatarPerspective != settings.avatarPerspective ||
             draft.chatEnabled != settings.chatEnabled ||
             draft.voiceInputEnabled != settings.voiceInputEnabled ||
@@ -116,9 +115,7 @@ void DesktopPlayback::applySettings()
             auto changed = settings;
             changed.frameRateLimit = draft.frameRateLimit;
             changed.avatarScale = draft.avatarScale;
-            changed.classroomCameraDistance = draft.classroomCameraDistance;
             changed.showFps = draft.showFps;
-            changed.classroomBackground = draft.classroomBackground;
             changed.avatarPerspective = draft.avatarPerspective;
             changed.chatEnabled = draft.chatEnabled;
             changed.voiceInputEnabled = draft.voiceInputEnabled;
@@ -126,7 +123,6 @@ void DesktopPlayback::applySettings()
             saveWindowSettings(character, profile, changed);
             const bool perspectiveChanged = settings.avatarPerspective != changed.avatarPerspective;
             settings = changed;
-            renderer.setClassroomCameraDistance(settings.classroomCameraDistance);
             if (perspectiveChanged) {
                 renderer.setAvatarPerspective(settings.avatarPerspective);
                 seatedReference.reset();
@@ -250,21 +246,8 @@ void DesktopPlayback::drawSettings()
                             int(std::lround(DesktopSettings::maxAvatarScale * 100)), "%d%%", ImGuiSliderFlags_AlwaysClamp))
                         settingsDraft.avatarScale = percent / 100.f;
                     ImGui::TextDisabled("固定窗口 %d × %d", avatarClientSize.width, avatarClientSize.height);
-                    if (canClassroom()) {
-                        ImGui::Spacing();
-                        ImGui::Checkbox("教室背景（圆形模糊渐隐）", &settingsDraft.classroomBackground);
-                        ImGui::SetNextItemWidth(173 * scale);
-                        int distPercent = int(std::lround(settingsDraft.classroomCameraDistance * 100));
-                        if (ImGui::SliderInt("教室镜头距离", &distPercent,
-                                int(std::lround(DesktopSettings::minClassroomCameraDistance * 100)),
-                                int(std::lround(DesktopSettings::maxClassroomCameraDistance * 100)),
-                                "%d%%", ImGuiSliderFlags_AlwaysClamp))
-                            settingsDraft.classroomCameraDistance = distPercent / 100.f;
-                        const std::string distanceHint = "越小离" + std::string(character.displayNameUtf8) + "越近，默认 78%";
-                        ImGui::TextDisabled("%s", distanceHint.c_str());
-                    }
                     ImGui::Spacing();
-                    ImGui::Checkbox("透明模式透视镜头（关闭则切为正交）", &settingsDraft.avatarPerspective);
+                    ImGui::Checkbox("透视镜头（关闭则切为正交）", &settingsDraft.avatarPerspective);
                     ImGui::Spacing();
                     ImGui::Separator();
                     ImGui::Spacing();

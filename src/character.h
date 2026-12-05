@@ -93,7 +93,6 @@ struct CharacterSpec {
     std::vector<StandingIdleSpec> standingIdles;
     std::string_view pickupClipName;
     std::string_view classroomTransitionClip;
-    std::string_view classroomBreezeClip;
 
     std::array<std::string_view, 8> canonicalMorphs{};
     std::array<std::string_view, 8> vrmMorphs{};

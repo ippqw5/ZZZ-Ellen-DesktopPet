@@ -34,9 +34,9 @@ double advanceSeatTransition(double current, double dt, bool forward)
     for (int i = 0; i < steps; ++i) {
         const double dir = forward ? 1.0 : -1.0;
         const double v1 = seatTransitionSpeed(t);
-        const double mid = std::clamp(t + dir * v1 * subDt * 0.5, 0.0, Scene::classroomTransitionDuration);
+        const double mid = std::clamp(t + dir * v1 * subDt * 0.5, 0.0, Scene::seatTransitionDuration);
         const double v2 = seatTransitionSpeed(mid);
-        t = std::clamp(t + dir * v2 * subDt, 0.0, Scene::classroomTransitionDuration);
+        t = std::clamp(t + dir * v2 * subDt, 0.0, Scene::seatTransitionDuration);
     }
     return t;
 }
@@ -45,21 +45,19 @@ double advanceSeatTransition(double current, double dt, bool forward)
 DesktopPlayback::DesktopPlayback(const CharacterSpec& character, Renderer& renderer, Scene scene, IDXGIFactory2* factory,
     IDCompositionDevice* composition, IDCompositionVisual* root, IDCompositionVisual* visual, HWND avatar,
     const std::filesystem::path& assets, const std::filesystem::path& standingAssets,
-    const std::filesystem::path& classroomAssets, const ProfilePaths& profile, DesktopSettings initialSettings,
-    bool seated, bool startInClassroom)
+    const std::filesystem::path& unifiedAssets, const ProfilePaths& profile, DesktopSettings initialSettings,
+    bool seated)
     : character(character), renderer(renderer), factory(factory), composition(composition), root(root), visual(visual),
-      assets(assets), standingAssets(standingAssets), classroomAssets(classroomAssets), profile(profile),
+      assets(assets), standingAssets(standingAssets), unifiedAssets(unifiedAssets), profile(profile),
       settings(initialSettings), avatar(avatar), frameTimer(avatar), frameReady(renderer.device(), avatar),
       scenes(character.outfits.size() * 2), unifiedScenes(character.outfits.size()),
-      seatTransition(seated ? Scene::classroomTransitionDuration : 0.0),
+      seatTransition(seated ? Scene::seatTransitionDuration : 0.0),
       outfit(scene.outfit()), requestedSeated(seated), displayedSeated(seated),
       manualRestLocked(seated)
 {
-    if (startInClassroom) settings.classroomBackground = true;
     composedPerspective = settings.avatarPerspective;
     renderer.setAvatarPerspective(settings.avatarPerspective);
-    renderer.setClassroomCameraDistance(settings.classroomCameraDistance);
-    if (scene.hasClassroom()) {
+    if (scene.hasUnifiedCamera()) {
         unifiedScenes.at(outfit).emplace(DesktopScene{std::move(scene), 0});
     } else {
         scenes.at(sceneIndex(outfit, seated)).emplace(DesktopScene{std::move(scene), 0});
@@ -108,7 +106,7 @@ void DesktopPlayback::registerHotkeys()
 
 bool DesktopPlayback::hasUnifiedSeat() const
 {
-    if (!classroomAssets.empty()) return true;
+    if (!unifiedAssets.empty()) return true;
     return std::any_of(unifiedScenes.begin(), unifiedScenes.end(),
         [](const auto& slot) { return slot.has_value(); });
 }
@@ -178,7 +176,7 @@ DesktopPlayback::DesktopScene& DesktopPlayback::loadUnifiedScene(std::size_t sel
 {
     auto& cached = unifiedScenes.at(selected);
     if (!cached) {
-        auto loaded = loadClassroomScene(character, classroomAssets, selected, assets);
+        auto loaded = zzz::loadUnifiedScene(character, unifiedAssets, selected, assets);
         const auto index = renderer.addScene(loaded);
         cached.emplace(DesktopScene{std::move(loaded), index});
     }
@@ -205,20 +203,6 @@ DesktopPlayback::DesktopScene& DesktopPlayback::getScene(bool seated)
         renderer.shareFraming(active.gpuIndex, other.gpuIndex);
     }
     return active;
-}
-
-void DesktopPlayback::setClassroomBackground(bool enabled)
-{
-    if (settings.classroomBackground == enabled || (enabled && !canClassroom())) return;
-    finishPendingFrame(true);
-    auto changed = settings;
-    changed.classroomBackground = enabled;
-    saveWindowSettings(character, profile, changed);
-    settings = changed;
-    if (settingsDialog) settingsDraft.classroomBackground = settings.classroomBackground;
-    headPat = {};
-    hitRegionDirty = true;
-    move(avatar, lastSeatSeconds.value_or(elapsed()));
 }
 
 void DesktopPlayback::setAvatarPerspective(bool enabled)
@@ -432,9 +416,6 @@ void DesktopPlayback::executeChatAction(const PetAction& action)
                 }
             }
         }
-    } else if (action.type == "classroom") {
-        if (canClassroom() && !settings.clickThrough)
-            setClassroomBackground(action.value == "on");
     }
 }
 
@@ -484,10 +465,6 @@ void DesktopPlayback::select(UINT action, bool fromTray)
             manualRestLocked = false;
             autoIdleOffset = lastSeatSeconds.value_or(elapsed());
         }
-        break;
-    case toggleClassroom:
-        if (!settings.clickThrough && canClassroom())
-            setClassroomBackground(!settings.classroomBackground);
         break;
     case togglePerspective:
         if (!settings.clickThrough)
@@ -597,9 +574,6 @@ void DesktopPlayback::menu(std::optional<POINT> position, bool fromTray)
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         }
         AppendMenuW(popup, MF_STRING, toggleFrame, framed ? L"恢复透明桌宠" : L"显示窗口边框");
-        if (canClassroom())
-            AppendMenuW(popup, MF_STRING | (settings.classroomBackground ? MF_CHECKED : 0),
-                toggleClassroom, L"教室背景");
         AppendMenuW(popup, MF_STRING | (settings.avatarPerspective ? MF_CHECKED : 0),
             togglePerspective, L"透视镜头");
     }
@@ -647,9 +621,9 @@ WindowSize DesktopPlayback::projectionForScale(float scale) const
     return projectionAtScale(scale);
 }
 
-WindowSize DesktopPlayback::prepareComposition(const DesktopScene& active, WindowPose pose, bool classroomBackground)
+WindowSize DesktopPlayback::prepareComposition(const DesktopScene& active, WindowPose pose)
 {
-    if (active.scene.hasClassroom()) {
+    if (active.scene.hasUnifiedCamera()) {
         const int maxDiameter = std::min(avatarClientSize.width, avatarClientSize.height);
         const int diameter = std::clamp(alignedCropExtent(int(std::lround(768.f * settings.avatarScale))),
             320, maxDiameter);
@@ -657,12 +631,11 @@ WindowSize DesktopPlayback::prepareComposition(const DesktopScene& active, Windo
         renderer.setAvatarPerspective(settings.avatarPerspective);
         if (renderer.canvasWidth() != diameter || renderer.canvasHeight() != diameter ||
             windowPose != pose || outfit != composedOutfit ||
-            composedClassroomBg != classroomBackground || composedPerspective != settings.avatarPerspective) {
+            composedPerspective != settings.avatarPerspective) {
             if (renderer.canvasWidth() != diameter || renderer.canvasHeight() != diameter)
                 renderer.resize(diameter, diameter);
             windowPose = pose;
             composedOutfit = outfit;
-            composedClassroomBg = classroomBackground;
             composedPerspective = settings.avatarPerspective;
         }
         return next;
@@ -677,7 +650,7 @@ WindowSize DesktopPlayback::prepareComposition(const DesktopScene& active, Windo
         }
     }
     const auto next = projectionForScale(settings.avatarScale);
-    if (composedClassroomBg || next != projectionSize || windowPose != pose || outfit != composedOutfit ||
+    if (next != projectionSize || windowPose != pose || outfit != composedOutfit ||
         composedPerspective != settings.avatarPerspective) {
         renderer.setAvatarPerspective(settings.avatarPerspective);
         const auto longest = std::max(next.width, next.height);
@@ -687,14 +660,13 @@ WindowSize DesktopPlayback::prepareComposition(const DesktopScene& active, Windo
         renderer.resize(canvasWidth, canvasHeight, active.gpuIndex, pose == WindowPose::pickup, pairedCropScene);
         windowPose = pose;
         composedOutfit = outfit;
-        composedClassroomBg = false;
         composedPerspective = settings.avatarPerspective;
     }
     renderer.coverPose(active.scene, active.gpuIndex);
     return next;
 }
 
-void DesktopPlayback::placeComposition(WindowSize next, bool classroomBackground, bool unifiedFrame)
+void DesktopPlayback::placeComposition(WindowSize next, bool unifiedFrame)
 {
     const auto area = renderer.renderArea();
     const auto center = seatedReference ? POINT{seatedReference->x + seatedReference->width / 2,
@@ -715,9 +687,8 @@ void DesktopPlayback::placeComposition(WindowSize next, bool classroomBackground
         check(visual->SetTransform(transform), "place unified composition in the window");
         compositionDirty = true;
         if (renderSizeChanged) {
-            const auto title = std::format(L"{} · 窗口 {}×{} · {} {}×{}",
-                character.windowTitle, avatarClientSize.width, avatarClientSize.height,
-                classroomBackground ? L"教室圆景" : L"渲染", area.width, area.height);
+            const auto title = std::format(L"{} · 窗口 {}×{} · 渲染 {}×{}",
+                character.windowTitle, avatarClientSize.width, avatarClientSize.height, area.width, area.height);
             SetWindowTextW(avatar, title.c_str());
         }
         projectionSize = next;
@@ -782,7 +753,7 @@ bool DesktopPlayback::startPointerDrag(POINT cursor)
     SetCapture(avatar);
     if (GetCapture() != avatar) return false;
     pointerDrag = PointerDrag{cursor, cursor, {bounds.left, bounds.top}};
-    if (!framed && !settings.classroomBackground) pickup.setHeld(elapsed(), true);
+    if (!framed) pickup.setHeld(elapsed(), true);
     return true;
 }
 
@@ -807,7 +778,7 @@ void DesktopPlayback::endPointerDrag(bool cancel)
     finishMovement(elapsed());
 }
 
-void DesktopPlayback::observeHead(const DesktopScene& active, const Scene* headScene, double seconds, bool classroomBackground)
+void DesktopPlayback::observeHead(const DesktopScene& active, const Scene* headScene, double seconds)
 {
     if (settings.clickThrough || pickup.held || menuOpen || settingsDialog) {
         headPat = {};
@@ -819,7 +790,7 @@ void DesktopPlayback::observeHead(const DesktopScene& active, const Scene* headS
         headPat = {};
         return;
     }
-    const auto projected = renderer.projectHead(*head, active.gpuIndex, classroomBackground);
+    const auto projected = renderer.projectHead(*head, active.gpuIndex);
     const float xScale = float(displayedImage.right - displayedImage.left) / image.width;
     const float yScale = float(displayedImage.bottom - displayedImage.top) / image.height;
     const HeadPat::Point relative{
@@ -829,7 +800,7 @@ void DesktopPlayback::observeHead(const DesktopScene& active, const Scene* headS
         speech->react(VoiceTrigger::head, seconds);
 }
 
-void DesktopPlayback::updateSpeechBubble(const DesktopScene& active, const Scene* headScene, bool classroomBackground)
+void DesktopPlayback::updateSpeechBubble(const DesktopScene& active, const Scene* headScene)
 {
     if (!chat || !settings.chatEnabled || IsIconic(avatar)) {
         speechBubble.hide();
@@ -860,7 +831,7 @@ void DesktopPlayback::updateSpeechBubble(const DesktopScene& active, const Scene
     int headRadius = 36;
     const auto head = (headScene ? headScene : &active.scene)->headTarget();
     if (head && image.width > 0 && image.height > 0) {
-        const auto projected = renderer.projectHead(*head, active.gpuIndex, classroomBackground);
+        const auto projected = renderer.projectHead(*head, active.gpuIndex);
         const float xScale = float(displayedImage.right - displayedImage.left) / image.width;
         const float yScale = float(displayedImage.bottom - displayedImage.top) / image.height;
         headX = origin.x + displayedImage.left + int(std::lround((projected[0] - image.x) * xScale));
@@ -876,7 +847,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
 {
     finishPendingFrame(true);
     if (chat) {
-        chat->setDesktopContext(currentPoseLabel(), settings.classroomBackground);
+        chat->setDesktopContext(currentPoseLabel());
         chat->tick(outfit);
         for (const auto& action : chat->takeActions()) executeChatAction(action);
     }
@@ -888,7 +859,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
     }
 
     const bool useUnified = hasUnifiedSeat();
-    const bool inVrmPickup = !standingAssets.empty() && !settings.classroomBackground &&
+    const bool inVrmPickup = !standingAssets.empty() &&
         (pickup.held || pickup.weight(seconds) > 0.f || seconds < resumeAt);
     const bool inManualIdle = !standingAssets.empty() && manualIdle.has_value() && !inVrmPickup;
 
@@ -922,7 +893,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
         }
 
         const bool atStanding = seatTransition <= 1e-4;
-        const bool atSeated = seatTransition >= Scene::classroomTransitionDuration - 1e-4;
+        const bool atSeated = seatTransition >= Scene::seatTransitionDuration - 1e-4;
         const bool useStandingActor = !standingAssets.empty() &&
             (inVrmPickup || (atStanding && !requestedSeated));
 
@@ -930,21 +901,20 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
             const auto [slot, phase] = Scene::standingIdle(standingTime);
             if (standingTime < 30 || phase >= 1) speech->observeIdle(slot, seconds);
         }
-        active.scene.animateClassroom(useStandingActor ? 0.0 : seatTransition, seconds,
+        active.scene.animateSeatTransition(useStandingActor ? 0.0 : seatTransition, seconds,
             useStandingActor ? MouthPose{} : mouth);
 
         if (useStandingActor) {
             auto& vrm = getVrmStandingScene();
             const auto offset = active.scene.standingRootOffset();
             float standingYaw = 0.f;
-            if (const auto& cam = active.scene.classroomCamera()) {
+            if (const auto& cam = active.scene.unifiedCamera()) {
                 standingYaw = std::atan2(cam->position[0] - offset[0], cam->position[2] - offset[2]);
             }
             vrm.scene.setStandingPlacement(offset, standingYaw);
             vrm.scene.animateStanding(seconds, pickup, mouth, true, manualIdle, standingTime);
             const bool heldOrBlending = pickup.held || pickup.weight(seconds) > 0.f;
-            const bool hideChair = !settings.classroomBackground;
-            actorOverlay = ActorOverlay{&vrm.scene, vrm.gpuIndex, hideChair};
+            actorOverlay = ActorOverlay{&vrm.scene, vrm.gpuIndex, true};
             headScene = &vrm.scene;
             seated = false;
             pose = heldOrBlending ? WindowPose::pickup : WindowPose::standing;
@@ -977,12 +947,11 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
     }
 
     auto& active = *activePtr;
-    const bool useClassroomBg = settings.classroomBackground && useUnified;
-    const bool unifiedFrame = active.scene.hasClassroom();
-    const bool transparentPickup = !framed && !settings.clickThrough && !useClassroomBg &&
+    const bool unifiedFrame = active.scene.hasUnifiedCamera();
+    const bool transparentPickup = !framed && !settings.clickThrough &&
         (pose == WindowPose::pickup || seconds < resumeAt);
     const bool suspendHitRegion = transparentPickup && pickup.held;
-    const auto projection = prepareComposition(active, pose, useClassroomBg);
+    const auto projection = prepareComposition(active, pose);
     const bool needsRegion = !framed && !settings.clickThrough && !suspendHitRegion;
     // Present one fresh release frame before restoring the region if the last held frame skipped readback.
     const bool holdRegionOpen = suspendHitRegion || (needsRegion && hitRegionSuspended && !maskCurrent);
@@ -993,11 +962,10 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
     const PendingFrame frame{.scene = &active, .headScene = headScene, .projection = projection, .seconds = seconds,
         .seated = seated, .handlePickup = transparentPickup,
         .needsRegion = needsRegion, .holdRegionOpen = holdRegionOpen,
-        .classroomBackground = useClassroomBg, .unifiedFrame = unifiedFrame};
+        .unifiedFrame = unifiedFrame};
     std::optional<FrameSignal> signal;
     if (deferReadback && needsRegion) signal = frameReady.nextSignal();
-    renderer.render(&active.scene, active.gpuIndex, false, needsRegion, presentation, signal,
-        useClassroomBg, useClassroomBg, actorOverlay);
+    renderer.render(&active.scene, active.gpuIndex, false, needsRegion, presentation, signal, actorOverlay);
     if (signal && !frameReady.completed()) {
         // Keep the back buffer and mask paired until the GPU signals this submission.
         pendingFrame = frame;
@@ -1011,7 +979,7 @@ void DesktopPlayback::finishFrame(const PendingFrame& frame, bool gpuReady)
 {
     if (frame.handlePickup && frame.needsRegion && maskCurrent) previousMask = mask;
     const bool maskChanged = frame.needsRegion && renderer.updateHitMask(mask, gpuReady);
-    placeComposition(frame.projection, frame.classroomBackground, frame.unifiedFrame);
+    placeComposition(frame.projection, frame.unifiedFrame);
     if (settings.clickThrough) layer.present(avatar, renderer, displayedImage, settings.topmost);
     else {
         if (frame.holdRegionOpen) {
@@ -1035,8 +1003,8 @@ void DesktopPlayback::finishFrame(const PendingFrame& frame, bool gpuReady)
         present();
     }
     maskCurrent = frame.needsRegion;
-    if (speech) observeHead(*frame.scene, frame.headScene, frame.seconds, frame.classroomBackground);
-    updateSpeechBubble(*frame.scene, frame.headScene, frame.classroomBackground);
+    if (speech) observeHead(*frame.scene, frame.headScene, frame.seconds);
+    updateSpeechBubble(*frame.scene, frame.headScene);
     displayedSeated = frame.seated;
     ++movingFrames;
     if (settings.showFps) fpsOverlay.framePresented(avatar, settings.clickThrough ? layer.handle() : avatar);

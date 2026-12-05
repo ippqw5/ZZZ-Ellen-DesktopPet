@@ -76,20 +76,16 @@ LRESULT windowMessage(DesktopPlayback& playback, HWND window, UINT message, WPAR
             playback.move(window, playback.lastSeatSeconds.value_or(playback.elapsed()));
             return 0;
         }
-        if (playback.settings.classroomBackground && (wparam == VK_ESCAPE || wparam == VK_BACK)) {
-            playback.select(toggleClassroom);
-            return 0;
-        }
         break;
     case WM_ENTERSIZEMOVE:
-        if (!playback.framed && !playback.settings.classroomBackground && !playback.settings.clickThrough)
+        if (!playback.framed && !playback.settings.clickThrough)
             playback.pickup.setHeld(playback.elapsed(), true);
         return 0;
     case WM_MOVING:
-        if (!playback.settings.classroomBackground) playback.beginMovement(playback.elapsed());
+        playback.beginMovement(playback.elapsed());
         return TRUE;
     case WM_EXITSIZEMOVE:
-        if (!playback.settings.classroomBackground) playback.finishMovement(playback.elapsed());
+        playback.finishMovement(playback.elapsed());
         return 0;
     case WM_WINDOWPOSCHANGED:
         if (playback.settings.showFps) {
@@ -427,7 +423,7 @@ SmokeProfile::~SmokeProfile()
 int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene, const std::filesystem::path& assets,
     const std::filesystem::path& standingAssets, bool seated, const ProfilePaths& profile,
     DesktopSettings settings, DesktopCheck smoke,
-    const std::filesystem::path& classroomAssets, bool startInClassroom)
+    const std::filesystem::path& unifiedAssets)
 {
     const bool smokeTest = smoke != DesktopCheck::none;
     const auto module = GetModuleHandleW(nullptr);
@@ -471,7 +467,7 @@ int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene,
     const SmokeProfile smokeProfile(smokeTest);
     const auto writeProfile = smokeTest ? ProfilePaths{smokeProfile.directory} : profile;
     DesktopPlayback playback(character, renderer, std::move(scene), factory.Get(), composition.Get(), root.Get(), visual.Get(),
-        window, assets, standingAssets, classroomAssets, writeProfile, settings, seated, startInClassroom);
+        window, assets, standingAssets, unifiedAssets, writeProfile, settings, seated);
     const auto voiceLibrary = character.voicesDir(assets);
     if (!smokeTest) {
         playback.speech.emplace(profile, voiceLibrary);
@@ -523,8 +519,8 @@ int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene,
             checkLockedPixels(playback);
             playback.select(toggleClickThrough, true);
         }
-        if (smoke == DesktopCheck::classroom) {
-            checkClassroom(window, playback);
+        if (smoke == DesktopCheck::seat) {
+            checkUnifiedSeat(window, playback);
         } else if (smoke == DesktopCheck::chat) {
             playback.select(openChat);
             checkPanelDrag(playback);

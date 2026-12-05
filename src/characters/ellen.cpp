@@ -69,7 +69,7 @@ CharacterSpec buildEllenCharacter()
     spec.backrestNodeName = "Plywood backrest";
     spec.morphHostMeshName = "艾莲_mesh";
     spec.morphWeightsNodeName = "Ellen_Morph_Weights";
-    spec.staticPropNodes = {"Classroom_Static", "Chair_Static", "Plywood backrest"};
+    spec.staticPropNodes = {"Chair_Static", "Plywood backrest"};
     spec.seatedOnlyNodes = {"White lollipop stick", "Cherry lollipop"};
     spec.classroomOnlyExactNodes = {"Classroom_Static"};
     spec.classroomOnlyPrefix = "Curtain_";
@@ -82,7 +82,6 @@ CharacterSpec buildEllenCharacter()
     };
     spec.pickupClipName = "drag";
     spec.classroomTransitionClip = "classroom_transition";
-    spec.classroomBreezeClip = "classroom_breeze";
 
     spec.canonicalMorphs = {"Blink", "A", "I", "U", "E", "O", "Seated_HipSeatFit", "Seated_SkirtFit"};
     spec.vrmMorphs = {"まばたき", "あ", "い", "う", "え", "お", "Breeze crest", "Breeze trough"};

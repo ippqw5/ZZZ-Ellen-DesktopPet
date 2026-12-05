@@ -21,7 +21,7 @@ struct OutlineVaryings {
     float2 uv : TEXCOORD1;
 };
 
-struct PostVaryings {
+struct FullscreenVaryings {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
 };
@@ -42,12 +42,11 @@ uniform float4 shadowUp;
 uniform float4 shadowDepth;
 uniform float4 baseColor;
 uniform float4 material;      // alpha mode, cutoff, stocking pass, maid profile
-uniform float4 surfaceParams; // ClassroomSurface type, roughness, metallic, emission
 uniform float4 zzzParams;     // zzzKind, zzzAtlas, outlineScale, hasZzzMaps
 uniform float4 headForward;
 uniform float4 headRight;
 uniform float4 viewportSize;  // width, height, 1/width, 1/height
-uniform float4 postParams;    // width, height, perspectiveFlag, hasCharLut
+uniform float4 resolveParams; // width, height, perspectiveFlag, hasCharLut
 Texture2D<float4> albedo;
 Texture2D<float4> controlN;
 Texture2D<float4> controlM;
@@ -60,7 +59,6 @@ Texture2D<float4> matcap;
 Texture2D<float4> matcapMetal;
 Texture2D<float4> charLut;
 Texture2D<float> shadowMap;
-Texture2D<float4> postSource;
 Texture2D<float4> zzzHdrColor;
 Texture2D<float4> zzzRimTarget;
 Texture2D<float4> zzzNormalTarget;
@@ -295,13 +293,6 @@ OutlineVaryings outlineVertexMain(Vertex vertex)
     return output;
 }
 
-float3 agxToneMap(float3 linearColor)
-{
-    // True linear-to-AgX shoulder compression without artificial toe lift so darks remain rich.
-    float3 x = max(linearColor, 0.0);
-    return saturate((x * (1.25 * x + 0.92)) / (x * (1.25 * x + 1.18) + 0.92));
-}
-
 float3 applyZzzLut(float3 linearColor)
 {
     // ZZZ InternalLut_Char_1024x32 (32^3 strip, B=slice, R=tile U, G=V; D3D12 V=0 top).
@@ -404,9 +395,6 @@ float4 outlineFragmentMain(OutlineVaryings input) : SV_Target
         tint = zzzMaterialSlot(maid, atlas, id).outlineTint;
     }
     float3 color = sampled.rgb * lerp(tint, float3(1.0, 1.0, 1.0), 0.10);
-    if (surfaceParams.x > 0.5) {
-        color = agxToneMap(color * float3(1.02, 0.96, 0.91));
-    }
     color = linearToSrgb(color);
     return float4(color, 1.0);
 }
@@ -495,7 +483,7 @@ float3 applyTerminatorSat(float3 albedoColor, float ndotl, float strength)
 }
 
 float3 zzzBodyShade(Varyings input, float3 normal, float3 albedoColor, float3 lightDir, float3 V,
-    float selfShadow, float3 keyTint, float3 ambientTint, bool inClassroom,
+    float selfShadow, float3 keyTint, float3 ambientTint,
     out float3 postRim, out float3 outNormal, out float outRimMask)
 {
     bool maid = material.w > 0.5;
@@ -550,20 +538,13 @@ float3 zzzBodyShade(Varyings input, float3 normal, float3 albedoColor, float3 li
         baseAlbedo = applyTerminatorSat(baseAlbedo, ndotl, slot.isSkin ? 0.32 : (slot.isHair ? 0.28 : (zzzSchoolSocks ? 0.30 : 0.22)));
     }
 
-    float3 litTint;
-    float3 ambientFloor = float3(0.0, 0.0, 0.0);
-    float3 specKeyTint = keyTint;
-    if (inClassroom) {
-        litTint = lerp(ambientTint, keyTint, toLit);
-    } else {
-        // ZZZ UI studio lighting bands: rosy-clean key, subtle mauve shallow transition, cool lavender shadow + blue-slate ambient floor.
-        float3 shallowTint = float3(0.800, 0.720, 0.7484);
-        float3 shadowTint = float3(0.776, 0.760, 0.800);
-        litTint = lerp(shadowTint, shallowTint, toShallow);
-        litTint = lerp(litTint, keyTint, toLit);
-        ambientFloor = float3(0.0467, 0.0705, 0.0943);
-        specKeyTint = float3(1.000, 0.985, 0.920);
-    }
+    // ZZZ UI studio lighting bands: rosy-clean key, subtle mauve shallow transition, cool lavender shadow + blue-slate ambient floor.
+    float3 shallowTint = float3(0.800, 0.720, 0.7484);
+    float3 shadowTint = float3(0.776, 0.760, 0.800);
+    float3 litTint = lerp(shadowTint, shallowTint, toShallow);
+    litTint = lerp(litTint, keyTint, toLit);
+    float3 ambientFloor = float3(0.0467, 0.0705, 0.0943);
+    float3 specKeyTint = float3(1.000, 0.985, 0.920);
 
     // NapAvatarUI PBR metallic split (diffuse = (1 - 0.96*M) * albedo, F0 = lerp(0.04, albedo, M)).
     float metallic = (slot.isSkin || slot.matcapMode == 2) ? 0.0 : saturate(mTex.g);
@@ -576,18 +557,14 @@ float3 zzzBodyShade(Varyings input, float3 normal, float3 albedoColor, float3 li
         float3 sockLight = lerp(slot.shadow * ambientTint, keyTint, toLit) + ambientFloor * 0.65;
         float3 baseForSocks = albedoColor * lerp(0.72, 0.96, toLit) * sockLight;
         color = stockingShade(input, normal, baseForSocks);
-        if (inClassroom) {
-            color = pow(max(color, 0.0), 1.14) * lerp(float3(0.45, 0.40, 0.40), float3(0.62, 0.56, 0.55), toLit * selfShadow);
-        } else {
-            float sockOcc = lerp(0.68, 1.0, smoothstep(0.0, 1.0, selfShadow));
-            color *= float3(0.96, 0.94, 0.96) * sockOcc;
-        }
+        float sockOcc = lerp(0.68, 1.0, smoothstep(0.0, 1.0, selfShadow));
+        color *= float3(0.96, 0.94, 0.96) * sockOcc;
     }
 
     // Specular: NapAvatarUI hair angel-ring (cb3[82] in showcase) & wrapped GGX (with patent-leather shoe treatment).
     bool isSchoolLoafer = (!maid && atlas == 2 && mTex.r >= 0.4 && mTex.r < 0.6 && mTex.b > 0.25);
     bool isShoeLeather = slot.isLeather || isSchoolLoafer;
-    float3 specLightDir = (!inClassroom && slot.isHair) ? avatarHairLightDirection() : lightDir;
+    float3 specLightDir = slot.isHair ? avatarHairLightDirection() : lightDir;
     float3 H = normalize(specLightDir + V);
     float ndoth = saturate(dot(mapped, H));
     if (slot.isHair) {
@@ -649,28 +626,22 @@ float3 zzzBodyShade(Varyings input, float3 normal, float3 albedoColor, float3 li
     float rimLightGate = smoothstep(-0.08, 0.62, dot(mapped, lightDir)) * lerp(0.45, 1.0, selfShadow);
     float grazing = pow(1.0 - ndotv, zzzSchoolSocks ? 2.6 : 2.8);
     float3 warmRim = float3(1.000, 0.875, 0.850);
-    float3 coolRim = inClassroom ? float3(0.76, 0.78, 0.86) : float3(0.702529, 0.674118, 0.749020);
+    float3 coolRim = float3(0.702529, 0.674118, 0.749020);
     float3 rimTint = zzzSchoolSocks
         ? lerp(coolRim, float3(0.92, 0.90, 0.95), toLit)
         : lerp(baseAlbedo * 0.55 + float3(0.10, 0.11, 0.14), lerp(coolRim, warmRim, toLit), 0.72);
     float matRimScale = slot.isSkin ? 0.18 : (slot.isHair ? 0.34 : (zzzSchoolSocks ? 0.42 : (slot.matcapMode == 2 ? 0.18 : (isShoeLeather ? 0.22 : 0.28))));
-    if (inClassroom) {
-        float fresnel = pow(1.0 - ndotv, slot.isSkin ? 4.4 : 3.4);
-        postRim = rimTint * (fresnel * rimLightGate * matRimScale * 0.24);
-        outRimMask = 0.0;
-    } else {
-        // Directional grazing rim encoded into RT1 (decoded as (rim * 5)^2 in zzzResolveFragmentMain):
-        // Lights upper/right-side contours (including vertical legs) while keeping undersides zero.
-        float dirWeight = rimLightGate * notUnderside;
-        postRim = rimTint * (matRimScale * dirWeight * grazing);
-        outRimMask = (slot.isSkin ? 0.35 : (zzzSchoolSocks ? 0.88 : (slot.matcapMode == 2 ? 0.45 : (isShoeLeather ? 0.45 : 0.72)))) * dirWeight;
-    }
+    // Directional grazing rim encoded into RT1 (decoded as (rim * 5)^2 in zzzResolveFragmentMain):
+    // Lights upper/right-side contours (including vertical legs) while keeping undersides zero.
+    float dirWeight = rimLightGate * notUnderside;
+    postRim = rimTint * (matRimScale * dirWeight * grazing);
+    outRimMask = (slot.isSkin ? 0.35 : (zzzSchoolSocks ? 0.88 : (slot.matcapMode == 2 ? 0.45 : (isShoeLeather ? 0.45 : 0.72)))) * dirWeight;
 
     return color;
 }
 
 float3 zzzFaceShade(Varyings input, float3 normal, float3 albedoColor, float3 lightDir, float3 V,
-    float selfShadow, float3 keyTint, float3 ambientTint, bool inClassroom, out float3 postRim)
+    float selfShadow, float3 keyTint)
 {
     float3 hf = normalize(headForward.xyz);
     float3 hr = normalize(headRight.xyz);
@@ -690,35 +661,19 @@ float3 zzzFaceShade(Varyings input, float3 normal, float3 albedoColor, float3 li
     float lit = smoothstep(threshold + shadowShift - 0.045, threshold + shadowShift + 0.045, sdf);
     float faceAo = lerp(0.92, 1.0, fl.a);
 
-    float3 color;
-    if (inClassroom) {
-        float3 faceShallow = srgbToLinear(float3(0.922, 0.886, 0.886));
-        float3 faceShadow = srgbToLinear(float3(0.878, 0.790, 0.795));
-        float3 ramp = lerp(lerp(faceShadow, faceShallow, 0.42), float3(1.0, 1.0, 1.0), lit) * faceAo;
-        float3 litTint = lerp(ambientTint, keyTint, lit);
-        color = albedoColor * (ramp * litTint);
-    } else {
-        // In-game NapAvatarUIFace skin shadow tint (cb3[44] = (0.880, 0.784, 0.784) linear);
-        // avoid multiplying by ambientTint so shaded cheeks retain ZZZ's luminous ~80%-lit look.
-        float3 faceShadow = float3(0.880, 0.784, 0.784);
-        float3 ramp = lerp(faceShadow, float3(1.0, 1.0, 1.0), lit) * faceAo;
-        float3 ambientFloor = float3(0.0467, 0.0705, 0.0943) * 0.72;
-        color = albedoColor * (ramp * keyTint + ambientFloor);
-    }
+    // In-game NapAvatarUIFace skin shadow tint (cb3[44] = (0.880, 0.784, 0.784) linear);
+    // avoid multiplying by ambientTint so shaded cheeks retain ZZZ's luminous ~80%-lit look.
+    float3 faceShadow = float3(0.880, 0.784, 0.784);
+    float3 ramp = lerp(faceShadow, float3(1.0, 1.0, 1.0), lit) * faceAo;
+    float3 ambientFloor = float3(0.0467, 0.0705, 0.0943) * 0.72;
+    float3 color = albedoColor * (ramp * keyTint + ambientFloor);
 
     // Subtle nose / cheek highlight from face lightmap G channel.
     float3 H = normalize(lightDir + V);
     float noseMask = smoothstep(0.55, 0.78, fl.g) * step(0.42, input.uv.x) * step(input.uv.x, 0.58);
     color += float3(0.10, 0.09, 0.09) * noseMask * pow(saturate(dot(normal, H)), 12.0) * lit * keyTint;
 
-    // In-game NapAvatarUIFace writes zero deferred rim (o1 = 0); keep subtle cheek rim only in classroom daylight.
-    if (inClassroom) {
-        float fresnel = pow(1.0 - saturate(dot(normal, V)), 4.6);
-        float rimGate = smoothstep(-0.15, 0.55, dot(normal, lightDir)) * lerp(0.4, 1.0, selfShadow);
-        postRim = float3(1.000, 0.92, 0.90) * (fresnel * rimGate * 0.04);
-    } else {
-        postRim = float3(0.0, 0.0, 0.0);
-    }
+    // In-game NapAvatarUIFace writes zero deferred rim (o1 = 0).
     return color;
 }
 
@@ -732,248 +687,6 @@ float3 zzzEyeShade(float3 albedoColor, float3 keyTint, float3 ambientTint, int k
     return albedoColor * lerp(float3(1.0, 1.0, 1.0), env, 0.55);
 }
 
-float sampleSunVisibility(float3 worldPos, float3 normal, int surface)
-{
-    const float3 sunDir = normalize(float3(0.7603167, 0.4617485, -0.4568444));
-    const float3 winCorner = float3(0.38, 0.0, -2.13);
-    const float3 winOutward = float3(0.809017, 0.0, -0.587785);
-    const float3 winFwd = float3(0.587785, 0.0, 0.809017);
-
-    // Check where the sun ray crosses the window wall plane (u = 0).
-    float uRoom = dot(winCorner - worldPos, winOutward);
-    float tWin = uRoom / max(dot(sunDir, winOutward), 1e-4);
-    float3 pWin = worldPos + max(0.0, tWin) * sunDir;
-    float vWin = dot(pWin - winCorner, winFwd);
-
-    float aperture = 1.0;
-    if (uRoom > 0.08) {
-        aperture = smoothstep(0.84, 0.90, pWin.y) * (1.0 - smoothstep(2.78, 2.85, pWin.y)) *
-            smoothstep(0.04, 0.14, vWin) * (1.0 - smoothstep(5.40, 5.52, vWin));
-        // Sheer curtain panels filter direct sunlight to ~56% where they hang in front of the windows.
-        float curtainFilter =
-            (1.0 - 0.44 * (1.0 - smoothstep(0.42, 0.65, vWin))) *
-            (1.0 - 0.44 * (1.0 - smoothstep(0.34, 0.52, abs(vWin - 2.75)))) *
-            (1.0 - 0.44 * smoothstep(4.85, 5.05, vWin));
-        aperture *= curtainFilter;
-    }
-    if (surface == 1) {
-        // Grazing-angle terminator fade avoids false shadow-map self-occlusion on nearly parallel walls.
-        aperture *= smoothstep(0.08, 0.24, dot(normal, sunDir));
-    }
-    if (aperture <= 0.001) return 0.0;
-
-    float4 biased = float4(worldPos + normal * 0.006, 1.0);
-    float2 uv = float2(dot(biased, shadowRight) * 0.5 + 0.5, 0.5 - dot(biased, shadowUp) * 0.5);
-    float receiverZ = dot(biased, shadowDepth) - 0.0015;
-    if (any(uv < 0.002) || any(uv > 0.998) || receiverZ <= 0.0 || receiverZ >= 1.0) return 0.0;
-
-    static const float2 poisson[12] = {
-        float2(-0.326, -0.406), float2(-0.840, -0.074), float2(-0.696,  0.457),
-        float2(-0.203,  0.621), float2( 0.962, -0.195), float2( 0.473, -0.480),
-        float2( 0.519,  0.767), float2( 0.185, -0.893), float2( 0.507,  0.064),
-        float2( 0.896,  0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)
-    };
-
-    float blockerDist = 0.0;
-    float blockerCount = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        int2 texel = clamp(int2((uv + poisson[i] * 0.0014) * 2048.0), int2(0, 0), int2(2047, 2047));
-        float d = shadowMap.Load(int3(texel, 0));
-        float distMeters = (receiverZ - d) * 13.0;
-        if (distMeters > 0.0) {
-            if (surface == 3 && distMeters < 0.42) continue;
-            blockerDist += distMeters;
-            blockerCount += 1.0;
-        }
-    }
-    if (blockerCount == 0.0) return aperture;
-    float avgDist = blockerDist / blockerCount;
-    float radius = lerp(0.0005, 0.0026, saturate(avgDist / 2.2));
-
-    float vis = 0.0;
-    for (int j = 0; j < 12; ++j) {
-        int2 texel = clamp(int2((uv + poisson[j] * radius) * 2048.0), int2(0, 0), int2(2047, 2047));
-        float d = shadowMap.Load(int3(texel, 0));
-        float distMeters = (receiverZ - d) * 13.0;
-        if (distMeters <= 0.0) {
-            vis += 1.0;
-        } else if (surface == 3 && distMeters < 0.45) {
-            vis += 1.0;
-        } else if (distMeters < 0.50) {
-            vis += lerp(0.88, 0.08, saturate((distMeters - 0.22) / 0.28));
-        }
-    }
-    return aperture * (vis / 12.0);
-}
-
-float3 classroomShade(Varyings input, float3 normal, float3 albedoColor)
-{
-    int surface = int(surfaceParams.x + 0.5);
-    float roughness = clamp(surfaceParams.y, 0.04, 1.0);
-    float metallic = saturate(surfaceParams.z);
-    float emission = surfaceParams.w;
-
-    float3 V = normalize(cameraPosition.xyz - input.world);
-
-    // 5: Window Clear Glass -> equirectangular HDRI sky lookup along the camera view ray.
-    if (surface == 5) {
-        float3 ray = -V;
-        float3 dirB = float3(ray.x, -ray.z, ray.y);
-        float u = atan2(dirB.y, dirB.x) / (2.0 * 3.14159265) + 0.5;
-        float v = acos(clamp(dirB.z, -1.0, 1.0)) / 3.14159265;
-        return albedo.SampleLevel(surfaceSampler, float2(u, v), 0).rgb * 0.78;
-    }
-
-    const float3 sunDir = normalize(float3(0.7603167, 0.4617485, -0.4568444));
-    const float3 winCorner = float3(0.38, 0.0, -2.13);
-    const float3 winOutward = float3(0.809017, 0.0, -0.587785);
-    const float3 winDir = normalize(float3(0.809017, 0.14, -0.587785));
-    const float3 winFwd = float3(0.587785, 0.0, 0.809017);
-    const float3 bounceDir = normalize(float3(0.20, 0.28, 0.94));
-    float sunVis = sampleSunVisibility(input.world, normal, surface);
-
-    float uRoom = dot(winCorner - input.world, winOutward);
-    float vRoom = dot(input.world - winCorner, winFwd);
-    float hRoom = input.world.y;
-
-    // 3: Curtain_Sheer_White -> backlit translucent fabric with vertical drapery pleat shading.
-    if (surface == 3) {
-        // Clip the back-corner curtain pleats where they bow past the outer wooden divider of the bookcase.
-        if (hRoom < 1.568 && vRoom < 0.52 && uRoom > 0.045) clip(-1.0);
-        float pleatTangent = dot(normal, winFwd);
-        float pleatDepth = abs(dot(normal, winDir));
-        float foldShade = lerp(0.46, 0.80, pleatDepth) + 0.11 * pleatTangent;
-        float3 curtainColor = float3(0.97, 0.95, 0.91) * foldShade * (0.85 + 0.22 * sunVis);
-        return agxToneMap(curtainColor);
-    }
-
-    // 2: Character (Ellen & Lollipop) in classroom daylight.
-    if (surface == 2) {
-        int zzzKind = int(zzzParams.x + 0.5);
-        if (zzzKind > 0 && zzzParams.w > 0.5) {
-            float3 charLightDir = normalize(sunDir * 0.58 + winDir * 0.26 + float3(0.16, 0.22, 0.44));
-            float charShadow = lerp(0.50, 1.0, sunVis);
-            float3 keyTint = float3(1.02, 0.94, 0.88) * lerp(0.86, 1.06, sunVis);
-            float3 ambientTint = float3(0.80, 0.77, 0.80) * lerp(0.86, 1.0, 0.5 + 0.5 * normal.y);
-            float3 zzzColor;
-            float3 postRim = float3(0.0, 0.0, 0.0);
-            float3 outNormal = normal;
-            float outRimMask = 0.0;
-            if (zzzKind == 1) {
-                zzzColor = zzzFaceShade(input, normal, albedoColor, charLightDir, V, charShadow, keyTint, ambientTint, true, postRim);
-            } else if (zzzKind == 2 || zzzKind == 3) {
-                zzzColor = zzzEyeShade(albedoColor, keyTint, ambientTint, zzzKind, charShadow);
-            } else {
-                zzzColor = zzzBodyShade(input, normal, albedoColor, charLightDir, V, charShadow, keyTint, ambientTint, true, postRim, outNormal, outRimMask);
-            }
-            // Soft warm floor bounce & window backlight kiss so Ellen sits naturally inside the room.
-            float winKiss = pow(saturate(dot(normal, sunDir)), 2.0) * sunVis;
-            zzzColor += albedoColor * float3(0.18, 0.13, 0.08) * winKiss;
-            if (emission > 0.0) zzzColor += albedoColor * (emission * 0.65);
-            if (headForward.w > 0.5) zzzColor = lerp(zzzColor, applyZzzLut(zzzColor), 0.35);
-            zzzColor += postRim;
-            return agxToneMap(zzzColor);
-        }
-
-        float3 baseTex = albedoColor * 0.90;
-        if (material.z > 0) {
-            float3 weave = stockingShade(input, normal, albedoColor);
-            baseTex = lerp(weave * float3(0.86, 0.68, 0.58), albedoColor * float3(0.38, 0.28, 0.23), 0.38);
-        }
-
-        float nDotSun = dot(normal, sunDir);
-        float sunTerm = smoothstep(-0.12, 0.65, nDotSun) * lerp(0.22, 1.0, sunVis);
-        float winTerm = smoothstep(-0.40, 0.75, dot(normal, winDir));
-        float bounceTerm = 0.5 + 0.5 * dot(normal, bounceDir);
-        float upTerm = 0.5 + 0.5 * normal.y;
-
-        float3 keyLight = float3(1.02, 0.88, 0.75) * (0.42 * sunTerm);
-        float3 skyFill = float3(0.42, 0.44, 0.49) * (0.36 + 0.38 * winTerm);
-        float3 warmBounce = float3(0.44, 0.35, 0.28) * (0.32 + 0.44 * bounceTerm + 0.16 * upTerm);
-
-        float3 color = baseTex * (keyLight + skyFill + warmBounce);
-
-        float3 H = normalize(sunDir + V);
-        float specPower = exp2(lerp(9.5, 3.0, roughness));
-        float spec = pow(max(dot(normal, H), 0.0), specPower) * (0.02 + 0.08 * (1.0 - roughness));
-        color += float3(0.95, 0.88, 0.80) * spec * lerp(0.25, 1.0, sunVis);
-
-        if (emission > 0.0) color += baseTex * (emission * 0.72);
-        return agxToneMap(color);
-    }
-
-    // 1 (Room) & 4 (Window Frame): Per-pixel continuous 3D analytic daylight & cavity occlusion
-    // (replaces coarse vertex-baked BVHTree AO interpolation that caused triangular wall ghosting).
-    float winDistAtten = 1.0 / (1.0 + 0.14 * max(0.0, uRoom));
-    float winHeightProfile = smoothstep(0.15, 1.15, hRoom) * (1.0 - 0.18 * smoothstep(2.65, 3.05, hRoom));
-    float skyVis = saturate(0.24 + 0.72 * winDistAtten * (0.65 + 0.35 * winHeightProfile));
-
-    // Continuous room boundary crevice AO (floor/ceiling/wall corners)
-    float floorCrevice = 0.82 + 0.18 * smoothstep(0.0, 0.28, hRoom);
-    float ceilCrevice = 1.0 - 0.14 * smoothstep(2.75, 3.05, hRoom);
-    float cornerCrevice = 0.88 + 0.12 * smoothstep(0.0, 0.45, min(max(0.0, uRoom), max(0.0, vRoom)));
-
-    // Smooth 3D cavity occlusion strictly inside bookcase cubby bays (u in [0, 1.38], v in [0, 0.335], y in [0.12, 1.555])
-    float inBookcaseX = 1.0 - smoothstep(1.30, 1.40, uRoom);
-    float inBookcaseZ = 1.0 - smoothstep(0.30, 0.35, vRoom);
-    float inBookcaseY = smoothstep(0.10, 0.16, hRoom) * (1.0 - smoothstep(1.53, 1.57, hRoom));
-    float cubbyMask = inBookcaseX * inBookcaseZ * inBookcaseY;
-    float cubbyDepth = saturate((0.335 - vRoom) / 0.335);
-    float shelfShadow =
-        exp(-pow(max(0.0, 0.595 - hRoom) / 0.085, 2.0)) * step(hRoom, 0.595) +
-        exp(-pow(max(0.0, 1.065 - hRoom) / 0.085, 2.0)) * step(hRoom, 1.065) +
-        exp(-pow(max(0.0, 1.543 - hRoom) / 0.085, 2.0)) * step(hRoom, 1.543);
-    float cubbyOcclusion = 1.0 - cubbyMask * saturate(0.50 * cubbyDepth + 0.26 * shelfShadow);
-
-    // Under-desk metal storage cubby underside darkening
-    float deskUnderMask = smoothstep(0.42, 0.52, hRoom) * (1.0 - smoothstep(0.72, 0.77, hRoom)) *
-        smoothstep(0.35, 0.65, uRoom) * (1.0 - smoothstep(2.95, 3.25, uRoom)) *
-        smoothstep(0.85, 1.15, vRoom) * (1.0 - smoothstep(4.50, 4.85, vRoom));
-    float deskUnderOcclusion = 1.0 - 0.32 * deskUnderMask * saturate(-normal.y * 0.6 + 0.4);
-
-    float ao = saturate(floorCrevice * ceilCrevice * cornerCrevice * cubbyOcclusion * deskUnderOcclusion);
-    float aoCurved = pow(ao, 1.35);
-
-    float nDotSun = max(0.0, dot(normal, sunDir));
-    float nDotWin = saturate(dot(normal, winDir) * 0.50 + 0.50);
-    float nDotBounce = saturate(dot(normal, bounceDir) * 0.55 + 0.45);
-    float hemiUp = saturate(normal.y * 0.5 + 0.5);
-
-    // Direct warm sunlight entering through windows
-    float3 directSun = float3(1.05, 0.86, 0.68) * (1.05 * nDotSun * sunVis);
-
-    // Indoor indirect sky portal + warm wood-floor bounce
-    float3 windowPortal = float3(0.33, 0.35, 0.38) * (nDotWin * lerp(0.28, 1.0, skyVis));
-    float floorBounceBoost = 1.0 + 0.16 * (1.0 - smoothstep(0.15, 1.80, hRoom)) * saturate(-normal.y * 0.4 + 0.6);
-    float3 warmBounce = float3(0.39, 0.31, 0.25) * (0.28 + 0.50 * nDotBounce + 0.22 * hemiUp) * floorBounceBoost;
-    float3 ambient = (windowPortal + warmBounce) * lerp(0.12, 1.0, aoCurved);
-
-    float3 diffuseColor = albedoColor * (1.0 - metallic * 0.82);
-    float3 f0 = lerp(float3(0.035, 0.035, 0.035), albedoColor, metallic);
-
-    float alphaR = max(0.04, roughness * roughness);
-    float alphaR2 = alphaR * alphaR;
-
-    float3 Hsun = normalize(sunDir + V);
-    float nDotHsun = max(0.0, dot(normal, Hsun));
-    float denomSun = nDotHsun * nDotHsun * (alphaR2 - 1.0) + 1.0;
-    float dSun = alphaR2 / max(3.14159265 * denomSun * denomSun, 1e-5);
-    float3 specSun = f0 * min(dSun * 0.16, 2.2) * nDotSun * sunVis * float3(1.05, 0.90, 0.75);
-
-    float3 Hwin = normalize(winDir + V);
-    float nDotHwin = max(0.0, dot(normal, Hwin));
-    float denomWin = nDotHwin * nDotHwin * (alphaR2 - 1.0) + 1.0;
-    float dWin = alphaR2 / max(3.14159265 * denomWin * denomWin, 1e-5);
-    float3 specWin = f0 * min(dWin * 0.05, 0.8) * nDotWin * lerp(0.20, 1.0, skyVis) * aoCurved * float3(0.75, 0.78, 0.82);
-
-    float nDotV = saturate(dot(normal, V));
-    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nDotV, 5.0) * (1.0 - roughness * 0.75);
-    float3 envRefl = lerp(float3(0.18, 0.14, 0.10), float3(0.38, 0.38, 0.40), hemiUp) * aoCurved;
-
-    float3 lit = diffuseColor * (directSun + ambient) + specSun + specWin + fresnel * envRefl * (0.12 + 0.50 * metallic);
-    return agxToneMap(lit);
-}
-
 [shader("fragment")]
 float4 fragmentMain(Varyings input, bool frontFace : SV_IsFrontFace) : SV_Target
 {
@@ -982,41 +695,37 @@ float4 fragmentMain(Varyings input, bool frontFace : SV_IsFrontFace) : SV_Target
     float alpha = material.x == 2 ? sampled.a : 1;
     float3 normal = normalize(input.normal) * (frontFace ? 1 : -1);
     float3 color;
-    if (surfaceParams.x > 0.5) {
-        color = classroomShade(input, normal, sampled.rgb);
-    } else {
-        int zzzKind = int(zzzParams.x + 0.5);
-        if (zzzKind > 0 && zzzParams.w > 0.5) {
-            bool perspective = dot(cameraClipW.xyz, cameraClipW.xyz) > 0;
-            float3 V = perspective ? normalize(cameraPosition.xyz - input.world) : normalize(cameraTowardEye.xyz);
-            float3 bodyLightDir = avatarBodyLightDirection();
-            float3 faceLightDir = avatarFaceLightDirection();
-            // Match ZZZ UI showcase (cb0[24].w = 0, BlackShadowMap): body/clothes/hair selfShadow = 1.0;
-            // keep subtle hair-on-face shadow pass (NapStencilShadowCaster, +67 deg / 0 deg) for face/eye details.
-            float rawShadow = (zzzKind == 1 || zzzKind == 3) ? sampleAvatarSelfShadow(input.world, normal, faceLightDir) : 1.0;
-            float3 keyTint = float3(1.000, 0.950, 0.966);
-            float3 ambientTint = float3(0.776, 0.760, 0.800);
-            float3 postRim = float3(0.0, 0.0, 0.0);
-            float3 outNormal = normal;
-            float outRimMask = 0.0;
-            if (zzzKind == 1) {
-                color = zzzFaceShade(input, normal, sampled.rgb, faceLightDir, V, lerp(0.86, 1.0, rawShadow), keyTint, ambientTint, false, postRim);
-            } else if (zzzKind == 2 || zzzKind == 3) {
-                color = zzzEyeShade(sampled.rgb, keyTint, ambientTint, zzzKind, zzzKind == 2 ? 1.0 : lerp(0.75, 1.0, rawShadow));
-            } else {
-                color = zzzBodyShade(input, normal, sampled.rgb, bodyLightDir, V, 1.0, keyTint, ambientTint, false, postRim, outNormal, outRimMask);
-            }
-            if (headForward.w > 0.5) {
-                // Full InternalLut_Char for non-emissive body/face; partial bypass for luminous eyes.
-                float lutMix = (zzzKind == 2) ? 0.35 : ((zzzKind == 3) ? 0.85 : 1.0);
-                color = lerp(color, applyZzzLut(color), lutMix);
-            }
-            color += postRim;
+    int zzzKind = int(zzzParams.x + 0.5);
+    if (zzzKind > 0 && zzzParams.w > 0.5) {
+        bool perspective = dot(cameraClipW.xyz, cameraClipW.xyz) > 0;
+        float3 V = perspective ? normalize(cameraPosition.xyz - input.world) : normalize(cameraTowardEye.xyz);
+        float3 bodyLightDir = avatarBodyLightDirection();
+        float3 faceLightDir = avatarFaceLightDirection();
+        // Match ZZZ UI showcase (cb0[24].w = 0, BlackShadowMap): body/clothes/hair selfShadow = 1.0;
+        // keep subtle hair-on-face shadow pass (NapStencilShadowCaster, +67 deg / 0 deg) for face/eye details.
+        float rawShadow = (zzzKind == 1 || zzzKind == 3) ? sampleAvatarSelfShadow(input.world, normal, faceLightDir) : 1.0;
+        float3 keyTint = float3(1.000, 0.950, 0.966);
+        float3 ambientTint = float3(0.776, 0.760, 0.800);
+        float3 postRim = float3(0.0, 0.0, 0.0);
+        float3 outNormal = normal;
+        float outRimMask = 0.0;
+        if (zzzKind == 1) {
+            color = zzzFaceShade(input, normal, sampled.rgb, faceLightDir, V, lerp(0.86, 1.0, rawShadow), keyTint);
+        } else if (zzzKind == 2 || zzzKind == 3) {
+            color = zzzEyeShade(sampled.rgb, keyTint, ambientTint, zzzKind, zzzKind == 2 ? 1.0 : lerp(0.75, 1.0, rawShadow));
         } else {
-            float light = smoothstep(-0.1, 0.55, dot(normal, avatarPropLightDirection()));
-            color = sampled.rgb * lerp(float3(0.70, 0.72, 0.81), float3(1.03, 1.01, 0.99), light);
-            if (material.z > 0) color = stockingShade(input, normal, color);
+            color = zzzBodyShade(input, normal, sampled.rgb, bodyLightDir, V, 1.0, keyTint, ambientTint, postRim, outNormal, outRimMask);
         }
+        if (headForward.w > 0.5) {
+            // Full InternalLut_Char for non-emissive body/face; partial bypass for luminous eyes.
+            float lutMix = (zzzKind == 2) ? 0.35 : ((zzzKind == 3) ? 0.85 : 1.0);
+            color = lerp(color, applyZzzLut(color), lutMix);
+        }
+        color += postRim;
+    } else {
+        float light = smoothstep(-0.1, 0.55, dot(normal, avatarPropLightDirection()));
+        color = sampled.rgb * lerp(float3(0.70, 0.72, 0.81), float3(1.03, 1.01, 0.99), light);
+        if (material.z > 0) color = stockingShade(input, normal, color);
     }
     // The desktop compositor expects alpha in display space and RGB already
     // multiplied by it. MSAA then resolves the silhouette in that same space.
@@ -1024,70 +733,19 @@ float4 fragmentMain(Varyings input, bool frontFace : SV_IsFrontFace) : SV_Target
     return float4(color * alpha, alpha);
 }
 
+// ---------------------------------------------------------------------------
+// ZZZ-equivalent multi-pass character pipeline (NapAvatarUI GBuffer -> DeferredShading + UberPost)
+// ---------------------------------------------------------------------------
+
 [shader("vertex")]
-PostVaryings postVertexMain(uint vertexId : SV_VertexID)
+FullscreenVaryings zzzResolveVertexMain(uint vertexId : SV_VertexID)
 {
-    PostVaryings output;
+    FullscreenVaryings output;
     float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
     output.position = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
     output.uv = uv;
     return output;
 }
-
-[shader("fragment")]
-float4 postFragmentMain(PostVaryings input) : SV_Target
-{
-    float2 size = max(postParams.xy, float2(1.0, 1.0));
-    float2 center = size * 0.5;
-    float2 pixel = input.position.xy - center;
-    float radius = min(size.x, size.y) * 0.49;
-    float dist = length(pixel);
-    float normDist = dist / max(radius, 1.0);
-    if (normDist >= 1.0) return float4(0.0, 0.0, 0.0, 0.0);
-
-    // Smooth radial spatial blur and alpha fade approaching the circle edge
-    float blurFactor = smoothstep(0.65, 0.98, normDist);
-    float blurRadiusPx = blurFactor * (0.028 * radius);
-
-    static const float2 diskOffsets[16] = {
-        float2( 1.0000,  0.0000), float2( 0.7071,  0.7071),
-        float2( 0.0000,  1.0000), float2(-0.7071,  0.7071),
-        float2(-1.0000,  0.0000), float2(-0.7071, -0.7071),
-        float2( 0.0000, -1.0000), float2( 0.7071, -0.7071),
-        float2( 0.4619,  0.1913), float2( 0.1913,  0.4619),
-        float2(-0.1913,  0.4619), float2(-0.4619,  0.1913),
-        float2(-0.4619, -0.1913), float2(-0.1913, -0.4619),
-        float2( 0.1913, -0.4619), float2( 0.4619, -0.1913)
-    };
-
-    float4 centerSample = postSource.SampleLevel(surfaceSampler, input.position.xy / size, 0);
-    float3 accum = (centerSample.a > 1e-4 ? centerSample.rgb / centerSample.a : centerSample.rgb);
-    float weightSum = 1.0;
-
-    if (blurRadiusPx > 0.25) {
-        float maxTapLen = max(1.0, radius - 1.5);
-        for (int i = 0; i < 16; ++i) {
-            float w = (i < 8) ? 0.60 : 0.85;
-            float2 tapPixel = pixel + diskOffsets[i] * blurRadiusPx;
-            float tapLen = length(tapPixel);
-            if (tapLen > maxTapLen) tapPixel *= (maxTapLen / tapLen);
-            float2 tapUv = clamp((center + tapPixel) / size, float2(0.001, 0.001), float2(0.999, 0.999));
-            float4 s = postSource.SampleLevel(surfaceSampler, tapUv, 0);
-            float3 rgb = (s.a > 1e-4 ? s.rgb / s.a : s.rgb);
-            accum += rgb * w;
-            weightSum += w;
-        }
-        accum /= weightSum;
-    }
-
-    float alpha = 1.0 - smoothstep(0.68, 1.00, normDist);
-    alpha = alpha * alpha * (3.0 - 2.0 * alpha);
-    return float4(accum * alpha, alpha);
-}
-
-// ---------------------------------------------------------------------------
-// ZZZ-equivalent multi-pass character pipeline (NapAvatarUI GBuffer -> DeferredShading + UberPost)
-// ---------------------------------------------------------------------------
 
 [shader("fragment")]
 ZzzGbufferOut zzzGbufferFragmentMain(Varyings input, bool frontFace : SV_IsFrontFace)
@@ -1115,7 +773,7 @@ ZzzGbufferOut zzzGbufferFragmentMain(Varyings input, bool frontFace : SV_IsFront
     float lutBypass = 0.0;
 
     if (zzzKind == 1) {
-        color = zzzFaceShade(input, normal, sampled.rgb, faceLightDir, V, lerp(0.86, 1.0, rawShadow), keyTint, ambientTint, false, rimColor);
+        color = zzzFaceShade(input, normal, sampled.rgb, faceLightDir, V, lerp(0.86, 1.0, rawShadow), keyTint);
         // In-game NapAvatarUIFace writes o1 = (0, 0, 0, 0) (no deferred screen-space rim on face).
         rimColor = float3(0.0, 0.0, 0.0);
         rimMask = 0.0;
@@ -1123,7 +781,7 @@ ZzzGbufferOut zzzGbufferFragmentMain(Varyings input, bool frontFace : SV_IsFront
         color = zzzEyeShade(sampled.rgb, keyTint, ambientTint, zzzKind, zzzKind == 2 ? 1.0 : lerp(0.75, 1.0, rawShadow));
         lutBypass = (zzzKind == 2) ? 0.65 : 0.15;
     } else if (zzzKind > 0 && zzzParams.w > 0.5) {
-        color = zzzBodyShade(input, normal, sampled.rgb, bodyLightDir, V, 1.0, keyTint, ambientTint, false, rimColor, outNormal, rimMask);
+        color = zzzBodyShade(input, normal, sampled.rgb, bodyLightDir, V, 1.0, keyTint, ambientTint, rimColor, outNormal, rimMask);
     } else {
         float light = smoothstep(-0.1, 0.55, dot(normal, avatarPropLightDirection()));
         color = sampled.rgb * lerp(float3(0.70, 0.72, 0.81), float3(1.03, 1.01, 0.99), light);
@@ -1183,9 +841,9 @@ float sampleMinDepthMs(int2 px, int2 maxCoord)
 }
 
 [shader("fragment")]
-float4 zzzResolveFragmentMain(PostVaryings input) : SV_Target
+float4 zzzResolveFragmentMain(FullscreenVaryings input) : SV_Target
 {
-    int2 size = max(int2(postParams.xy + 0.5), int2(1, 1));
+    int2 size = max(int2(resolveParams.xy + 0.5), int2(1, 1));
     int2 maxCoord = size - int2(1, 1);
     int2 px = clamp(int2(input.position.xy), int2(0, 0), maxCoord);
 
@@ -1198,7 +856,7 @@ float4 zzzResolveFragmentMain(PostVaryings input) : SV_Target
 
     // 1. DeferredShading: apply InternalLut_Char (exposure = 1.0) with per-pixel emission/eye bypass.
     float3 color = linearCol;
-    if (postParams.w > 0.5) {
+    if (resolveParams.w > 0.5) {
         float3 lutCol = applyZzzLut(linearCol);
         color = lerp(lutCol, linearCol, rimEnc.a);
     }
@@ -1206,7 +864,7 @@ float4 zzzResolveFragmentMain(PostVaryings input) : SV_Target
     // 2. DeferredShading: directional Screen-Space Depth Rim added AFTER InternalLut_Char.
     float rimMask = normEnc.a;
     if (rimMask > 0.01 && dot(rimEnc.rgb, rimEnc.rgb) > 1e-5) {
-        bool perspective = postParams.z > 0.5;
+        bool perspective = resolveParams.z > 0.5;
         float3 N = normalize(normEnc.rgb * 2.0 - 1.0);
         float3 camR = normalize(cameraRight.xyz);
         float3 camU = normalize(cameraUp.xyz);
@@ -1220,7 +878,7 @@ float4 zzzResolveFragmentMain(PostVaryings input) : SV_Target
             float dCenter = sampleMinDepthMs(px, maxCoord);
             float zCenter = linearizeZzzDepth(dCenter, perspective);
 
-            float stepPx = clamp(min(postParams.x, postParams.y) / 900.0, 0.9, 1.85);
+            float stepPx = clamp(min(resolveParams.x, resolveParams.y) / 900.0, 0.9, 1.85);
             float2 o0 = dir * (stepPx * 0.9);
             float2 o1 = dir * (stepPx * 1.65);
             float2 o2 = dir * (stepPx * 2.25);

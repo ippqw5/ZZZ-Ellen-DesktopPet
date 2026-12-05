@@ -194,20 +194,10 @@ Renderer::Renderer(const Scene& scene, const std::filesystem::path& shader, int 
     shadowDesc.depthStencil.depthFunc = ComparisonFunc::LessEqual;
     check(device_->createRenderPipeline(shadowDesc, shadowPipeline_.writeRef()), "create shadow pipeline");
 
-    const auto postProgram = makeProgram(device_, module, {"postVertexMain", "postFragmentMain"});
-    ColorTargetDesc postTarget;
-    postTarget.format = colorFormat;
-    RenderPipelineDesc postDesc;
-    postDesc.program = postProgram;
-    postDesc.targets = &postTarget;
-    postDesc.targetCount = 1;
-    postDesc.rasterizer.cullMode = CullMode::None;
-    check(device_->createRenderPipeline(postDesc, postPipeline_.writeRef()), "create circular post-process pipeline");
-
     // ZZZ-equivalent multi-pass character pipelines (3-MRT GBuffer -> DeferredShading + UberPost resolve).
     const auto zzzGbufferProgram = makeProgram(device_, module, {"vertexMain", "zzzGbufferFragmentMain"});
     const auto zzzOutlineProgram = makeProgram(device_, module, {"outlineVertexMain", "zzzOutlineFragmentMain"});
-    const auto zzzResolveProgram = makeProgram(device_, module, {"postVertexMain", "zzzResolveFragmentMain"});
+    const auto zzzResolveProgram = makeProgram(device_, module, {"zzzResolveVertexMain", "zzzResolveFragmentMain"});
     std::array<ColorTargetDesc, 3> zzzTargets{};
     zzzTargets[0].format = Format::RGBA16Float;
     zzzTargets[1].format = Format::RGBA8Unorm;
@@ -240,8 +230,13 @@ Renderer::Renderer(const Scene& scene, const std::filesystem::path& shader, int 
     zzzBlendDesc.depthStencil.depthWriteEnable = false;
     check(device_->createRenderPipeline(zzzBlendDesc, blendZzz_.writeRef()), "create ZZZ translucent GBuffer pipeline");
 
-    RenderPipelineDesc zzzResolveDesc = postDesc;
+    ColorTargetDesc resolveTarget;
+    resolveTarget.format = colorFormat;
+    RenderPipelineDesc zzzResolveDesc;
     zzzResolveDesc.program = zzzResolveProgram;
+    zzzResolveDesc.targets = &resolveTarget;
+    zzzResolveDesc.targetCount = 1;
+    zzzResolveDesc.rasterizer.cullMode = CullMode::None;
     check(device_->createRenderPipeline(zzzResolveDesc, zzzResolvePipeline_.writeRef()), "create ZZZ deferred resolve pipeline");
 
     TextureDesc shadowTex;
@@ -287,7 +282,6 @@ void Renderer::resizeTargets(RenderArea area)
         TextureUsage::ShaderResource;
     texture.defaultState = ResourceState::ResolveDestination;
     check(device_->createTexture(texture, nullptr, color_.writeRef()), "create composited color");
-    check(device_->createTexture(texture, nullptr, postSource_.writeRef()), "create post-process resolve source");
 
     texture.format = Format::RGBA16Float;
     check(device_->createTexture(texture, nullptr, hdrColor_.writeRef()), "create ZZZ HDR color");
@@ -364,9 +358,7 @@ std::size_t Renderer::addScene(const Scene& scene)
             drawDepth = owner.depth;
         } else {
             for (const auto& vertex : primitive.vertices) {
-                if (primitive.classroomOnly) {
-                    drawDepth += project(vertex.position, eye);
-                } else if (bounds) {
+                if (bounds) {
                     drawDepth += project(vertex.position, eye);
                     floor = std::min(floor, project(vertex.position, up));
                 } else {
@@ -387,11 +379,10 @@ std::size_t Renderer::addScene(const Scene& scene)
             std::uint32_t(primitive.indices.size()),
             drawDepth,
             i,
-            primitive.classroomOnly,
             primitive.seatedOnly,
         });
     }
-    if (scene.hasClassroom() && bounds) {
+    if (scene.hasUnifiedCamera() && bounds) {
         // Align unified Stand-Seat-Chair bounds to avatarProjectionCenter (973, 593 in 1920x1080)
         // with pickup-equivalent headroom so 150% zoom fits cleanly inside the 1040x1216 client window.
         const float idleW = bounds->idle.maximum[0] - bounds->idle.minimum[0];
@@ -414,7 +405,7 @@ std::size_t Renderer::addScene(const Scene& scene)
     buffers.pickupCoverage = bounds ? bounds->pickup : buffers.extents;
     Bounds worldBox{{inf, inf, inf}, {-inf, -inf, -inf}};
     for (const auto& primitive : scene.primitives) {
-        if (primitive.classroomOnly || primitive.sharedVertices) continue;
+        if (primitive.sharedVertices) continue;
         for (std::size_t a = 0; a < 3; ++a) {
             worldBox.minimum[a] = std::min(worldBox.minimum[a], primitive.bounds.minimum[a]);
             worldBox.maximum[a] = std::max(worldBox.maximum[a], primitive.bounds.maximum[a]);
@@ -423,17 +414,7 @@ std::size_t Renderer::addScene(const Scene& scene)
     if (!std::isfinite(worldBox.minimum[0])) worldBox = {{-1.f, 0.f, -1.f}, {1.f, 2.f, 1.f}};
     buffers.worldBounds = worldBox;
     buffers.floor = bounds ? floor : low;
-    buffers.classroomCamera = scene.classroomCamera();
-    if (buffers.classroomCamera) {
-        const XMVECTOR sunDir = XMVector3Normalize(XMVectorSet(0.7603167f, 0.4617485f, -0.4568444f, 0.f));
-        const XMVECTOR sunRight = XMVector3Normalize(XMVector3Cross(XMVectorSet(0.f, 1.f, 0.f, 0.f), sunDir));
-        const XMVECTOR sunUp = XMVector3Cross(sunDir, sunRight);
-        const XMVECTOR center = XMVectorSet(-0.3f, 1.55f, 0.3f, 0.f);
-        buffers.shadowRight = projection(sunRight, 1.f / 5.4f, XMVectorGetX(XMVector3Dot(center, sunRight)));
-        buffers.shadowUp = projection(sunUp, 1.f / 3.2f, XMVectorGetX(XMVector3Dot(center, sunUp)));
-        const auto depthAxis = projection(sunDir, -1.f / 13.0f, XMVectorGetX(XMVector3Dot(center, sunDir)));
-        buffers.shadowDepth = {depthAxis[0], depthAxis[1], depthAxis[2], 0.5f + depthAxis[3]};
-    }
+    buffers.unifiedCamera = scene.unifiedCamera();
     fitCamera(buffers);
     std::stable_sort(buffers.draws.begin(), buffers.draws.end(), [](const Draw& a, const Draw& b) {
         if (a.material.alpha == AlphaMode::blend && b.material.alpha == AlphaMode::blend)
@@ -445,18 +426,15 @@ std::size_t Renderer::addScene(const Scene& scene)
 }
 
 void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool prepareHitMask, ITexture* presentation,
-    std::optional<FrameSignal> ready, bool classroomBackground, bool circularVignette,
-    std::optional<ActorOverlay> actorOverlay)
+    std::optional<FrameSignal> ready, std::optional<ActorOverlay> actorOverlay)
 {
     auto& buffers = scenes_.at(scene);
-    const bool hasUnifiedCam = buffers.classroomCamera.has_value();
-    const bool useClassroom = classroomBackground && hasUnifiedCam;
-    const bool runCircularPost = useClassroom && circularVignette;
-    const bool useIsotropicCam = runCircularPost || (hasUnifiedCam && !opaque);
+    const bool hasUnifiedCam = buffers.unifiedCamera.has_value();
+    const bool useIsotropicCam = hasUnifiedCam && !opaque;
     const bool hasOverlay = actorOverlay.has_value() && actorOverlay->pose != nullptr;
     SceneBuffers* actorBuf = hasOverlay ? &scenes_.at(actorOverlay->scene) : nullptr;
     if (pose) {
-        if (pose->classroomCamera()) buffers.classroomCamera = pose->classroomCamera();
+        if (pose->unifiedCamera()) buffers.unifiedCamera = pose->unifiedCamera();
         buffers.showSeatedProps = pose->showSeatedProps();
         buffers.headAxes = pose->headAxes();
     }
@@ -464,16 +442,12 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         actorBuf->headAxes = actorOverlay->pose->headAxes();
     }
     if (hasUnifiedCam) {
-        fitClassroomCamera(buffers, *buffers.classroomCamera, useIsotropicCam);
+        fitUnifiedCamera(buffers, *buffers.unifiedCamera, useIsotropicCam);
     }
     const auto skipBaseDraw = [&](const Draw& draw) {
-        if (!useClassroom && draw.classroomOnly) return true;
         if (draw.seatedOnly && !buffers.showSeatedProps) return true;
         if (draw.material.skipWhenZzz && buffers.hasZzzMaps) return true;
-        if (hasOverlay) {
-            if (draw.material.surface == ClassroomSurface::character) return true;
-            if (actorOverlay->hideChair && !draw.classroomOnly) return true;
-        }
+        if (hasOverlay && (draw.material.isCharacter || actorOverlay->hideChair)) return true;
         return false;
     };
     const auto encoder = queue_->createCommandEncoder();
@@ -495,10 +469,10 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
                     primitive.vertices.data()), "upload overlay animated vertices");
         }
     }
-    std::array<float, 4> activeShadowRight = buffers.shadowRight;
-    std::array<float, 4> activeShadowUp = buffers.shadowUp;
-    std::array<float, 4> activeShadowDepth = buffers.shadowDepth;
-    const bool runAvatarShadow = !useClassroom && (hasOverlay ? actorBuf->hasZzzMaps : buffers.hasZzzMaps);
+    std::array<float, 4> activeShadowRight{1.f, 0.f, 0.f, 0.f};
+    std::array<float, 4> activeShadowUp{0.f, 1.f, 0.f, 0.f};
+    std::array<float, 4> activeShadowDepth{0.f, 0.f, 1.f, 0.f};
+    const bool runAvatarShadow = hasOverlay ? actorBuf->hasZzzMaps : buffers.hasZzzMaps;
     if (runAvatarShadow) {
         const float inf = std::numeric_limits<float>::infinity();
         Bounds box{{inf, inf, inf}, {-inf, -inf, -inf}};
@@ -510,10 +484,9 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         };
         if (pose) {
             for (const auto& primitive : pose->primitives) {
-                if (primitive.classroomOnly || primitive.sharedVertices ||
-                    (primitive.seatedOnly && !buffers.showSeatedProps))
+                if (primitive.sharedVertices || (primitive.seatedOnly && !buffers.showSeatedProps))
                     continue;
-                if (hasOverlay && (primitive.material.surface == ClassroomSurface::character || actorOverlay->hideChair))
+                if (hasOverlay && (primitive.material.isCharacter || actorOverlay->hideChair))
                     continue;
                 includeBox(primitive.bounds);
             }
@@ -531,8 +504,8 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         const auto unitAxis = [](const std::array<float, 4>& plane) {
             return XMVector3Normalize(XMVectorSet(plane[0], plane[1], plane[2], 0.f));
         };
-        const auto right = unitAxis(hasUnifiedCam ? buffers.classroomOrthoRight : buffers.right);
-        const auto toEye = unitAxis(hasUnifiedCam ? buffers.classroomOrthoTowardEye : buffers.towardEye);
+        const auto right = unitAxis(hasUnifiedCam ? buffers.unifiedOrthoRight : buffers.right);
+        const auto toEye = unitAxis(hasUnifiedCam ? buffers.unifiedOrthoTowardEye : buffers.towardEye);
         const XMVECTOR lightDir = XMVector3Normalize(right * 0.920505f + toEye * 0.390731f);
         const XMVECTOR sRight = XMVector3Normalize(XMVector3Cross(XMVectorSet(0.f, 1.f, 0.f, 0.f), lightDir));
         const XMVECTOR sUp = XMVector3Cross(lightDir, sRight);
@@ -556,8 +529,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         activeShadowUp = projection(sUp, 1.f / halfU, (minU + maxU) * 0.5f);
         const auto dAxis = projection(lightDir, -1.f / spanL, maxL + pad);
         activeShadowDepth = {dAxis[0], dAxis[1], dAxis[2], dAxis[3]};
-    }
-    if (useClassroom || runAvatarShadow) {
+
         encoder->setTextureState(shadowMap_, ResourceState::DepthWrite);
         RenderPassDepthStencilAttachment shadowDepthAttachment;
         shadowDepthAttachment.view = shadowMap_->getDefaultView();
@@ -577,9 +549,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         shadowState.scissorRectCount = 1;
         shadowState.vertexBufferCount = 1;
         const auto drawShadow = [&](const Draw& draw) {
-            if (draw.material.surface == ClassroomSurface::skyGlass ||
-                draw.material.surface == ClassroomSurface::curtain ||
-                draw.material.alpha == AlphaMode::blend)
+            if (draw.material.alpha == AlphaMode::blend)
                 return;
             IShaderObject* shadowRoot = shadowPass->bindPipeline(shadowPipeline_);
             const ShaderCursor shadowCursor(shadowRoot);
@@ -606,7 +576,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         shadowPass->end();
         encoder->setTextureState(shadowMap_, ResourceState::ShaderResource);
     }
-    const bool runZzzDeferred = !useClassroom && (hasOverlay ? actorBuf->hasZzzMaps : buffers.hasZzzMaps) && !opaque;
+    const bool runZzzDeferred = (hasOverlay ? actorBuf->hasZzzMaps : buffers.hasZzzMaps) && !opaque;
     std::array<RenderPassColorAttachment, 3> zzzColors{};
     RenderPassColorAttachment color;
     if (runZzzDeferred) {
@@ -625,14 +595,10 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         zzzColors[2].clearValue[2] = 1.f;
         zzzColors[2].clearValue[3] = 0.f;
     } else {
-        if (runCircularPost) {
-            encoder->setTextureState(postSource_, ResourceState::ResolveDestination);
-        } else {
-            encoder->setTextureState(color_, ResourceState::ResolveDestination);
-        }
+        encoder->setTextureState(color_, ResourceState::ResolveDestination);
         color.view = coverage_->getDefaultView();
-        color.resolveTarget = (runCircularPost ? postSource_ : color_)->getDefaultView();
-        if (opaque || useClassroom) {
+        color.resolveTarget = color_->getDefaultView();
+        if (opaque) {
             color.clearValue[0] = .09f;
             color.clearValue[1] = .10f;
             color.clearValue[2] = .13f;
@@ -662,15 +628,15 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
     state.scissorRectCount = 1;
     state.vertexBufferCount = 1;
     const std::array<float, 4> orthoClipW{0.f, 0.f, 0.f, 1.f};
-    const bool usePersp = hasUnifiedCam ? (useClassroom || avatarPerspective_) : avatarPerspective_;
+    const bool usePersp = avatarPerspective_;
     const auto& activeRight = hasUnifiedCam
-        ? (usePersp ? buffers.perspRight : buffers.classroomOrthoRight)
+        ? (usePersp ? buffers.perspRight : buffers.unifiedOrthoRight)
         : (usePersp ? buffers.avatarPerspRight : buffers.right);
     const auto& activeUp = hasUnifiedCam
-        ? (usePersp ? buffers.perspUp : buffers.classroomOrthoUp)
+        ? (usePersp ? buffers.perspUp : buffers.unifiedOrthoUp)
         : (usePersp ? buffers.avatarPerspUp : buffers.up);
     const auto& activeTowardEye = hasUnifiedCam
-        ? (usePersp ? buffers.perspTowardEye : buffers.classroomOrthoTowardEye)
+        ? (usePersp ? buffers.perspTowardEye : buffers.unifiedOrthoTowardEye)
         : (usePersp ? buffers.avatarPerspTowardEye : buffers.towardEye);
     const auto& activeClipW = hasUnifiedCam
         ? (usePersp ? buffers.perspClipW : orthoClipW)
@@ -702,12 +668,6 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         const std::array<float, 4> material{float(draw.material.alpha), draw.material.cutoff,
             float(stockings_ && draw.material.stockings), src.stockingShaderVariant};
         check(cursor["material"].setData(material), "bind material");
-        if (!runZzzDeferred) {
-            const float surfaceType = useClassroom ? float(draw.material.surface) : 0.f;
-            const std::array<float, 4> surfaceParams{surfaceType, draw.material.roughness,
-                draw.material.metallic, draw.material.emission};
-            check(cursor["surfaceParams"].setData(surfaceParams), "bind surface parameters");
-        }
         const std::array<float, 4> zzzParams{float(draw.material.zzzKind), float(draw.material.zzzAtlas),
             draw.material.outlineScale, float(src.hasZzzMaps)};
         check(cursor["zzzParams"].setData(zzzParams), "bind ZZZ parameters");
@@ -734,7 +694,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
             if (!runZzzDeferred) {
                 check(cursor["charLut"].setBinding(charLut_->getDefaultView()), "bind character LUT");
             }
-            check(cursor["shadowMap"].setBinding(shadowMap_->getDefaultView()), "bind sun shadow map");
+            check(cursor["shadowMap"].setBinding(shadowMap_->getDefaultView()), "bind avatar shadow map");
         }
         state.vertexBuffers[0].buffer = draw.vertices;
         state.indexBuffer.buffer = draw.indices;
@@ -794,9 +754,9 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         auto* resolvePass = encoder->beginRenderPass(resolvePassDesc);
         IShaderObject* resolveRoot = resolvePass->bindPipeline(zzzResolvePipeline_);
         const ShaderCursor resolveCursor(resolveRoot);
-        const std::array<float, 4> postParams{float(area_.width), float(area_.height),
+        const std::array<float, 4> resolveParams{float(area_.width), float(area_.height),
             float(usePersp), float(hasCharLut_)};
-        check(resolveCursor["postParams"].setData(postParams), "bind ZZZ resolve params");
+        check(resolveCursor["resolveParams"].setData(resolveParams), "bind ZZZ resolve params");
         check(resolveCursor["cameraRight"].setData(activeRight), "bind ZZZ resolve camera right");
         check(resolveCursor["cameraUp"].setData(activeUp), "bind ZZZ resolve camera up");
         check(resolveCursor["zzzHdrColor"].setBinding(hdrColor_->getDefaultView()), "bind ZZZ HDR color");
@@ -819,33 +779,6 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         encoder->setTextureState(hdrColor_, ResourceState::ResolveDestination);
         encoder->setTextureState(rimTarget_, ResourceState::ResolveDestination);
         encoder->setTextureState(normalTarget_, ResourceState::ResolveDestination);
-    } else if (runCircularPost) {
-        encoder->setTextureState(postSource_, ResourceState::ShaderResource);
-        encoder->setTextureState(color_, ResourceState::RenderTarget);
-        RenderPassColorAttachment postColor;
-        postColor.view = color_->getDefaultView();
-        postColor.loadOp = LoadOp::Clear;
-        postColor.storeOp = StoreOp::Store;
-        RenderPassDesc postPassDesc;
-        postPassDesc.colorAttachments = &postColor;
-        postPassDesc.colorAttachmentCount = 1;
-        auto* postPass = encoder->beginRenderPass(postPassDesc);
-        IShaderObject* postRoot = postPass->bindPipeline(postPipeline_);
-        const ShaderCursor postCursor(postRoot);
-        const std::array<float, 4> postParams{float(area_.width), float(area_.height), 0.f, 0.f};
-        check(postCursor["postParams"].setData(postParams), "bind circular post params");
-        check(postCursor["postSource"].setBinding(postSource_->getDefaultView()), "bind circular post source");
-        check(postCursor["surfaceSampler"].setBinding(sampler_), "bind circular post sampler");
-        RenderState postState;
-        postState.viewports[0] = Viewport::fromSize(float(area_.width), float(area_.height));
-        postState.viewportCount = 1;
-        postState.scissorRects[0] = ScissorRect::fromSize(area_.width, area_.height);
-        postState.scissorRectCount = 1;
-        postPass->setRenderState(postState);
-        DrawArguments postArgs;
-        postArgs.vertexCount = 3;
-        postPass->draw(postArgs);
-        postPass->end();
     }
     if (prepareHitMask) encodeHitMask(encoder);
     if (presentation) encodePresentation(encoder, presentation);

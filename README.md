@@ -2,7 +2,7 @@
 
 基于 C++20、Slang 与 Direct3D 12 的《绝区零》**艾莲·乔（Ellen Joe）** Windows 原生 3D 桌面宠物。
 
-桌宠默认以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡、透明模式拎起与弹簧骨骼物理、可选的**圆形教室背景**、52 条中文事件语音与口型同步，以及流式 AI 对话、情绪朗读与本地麦克风语音输入。
+桌宠以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡（坐下自动显示座椅与棒棒糖、站起隐藏）、拎起与弹簧骨骼物理、52 条中文事件语音与口型同步，以及流式 AI 对话、情绪朗读与本地麦克风语音输入。
 
 > **资源获取**：为保持 Git 仓库轻量，模型、贴图与语音等二进制资产通过本仓库的 **GitHub Releases** 分发。运行前请下载 `ellen-assets.zip` 并解压到仓库根目录（生成 `assets/ellen/`）；如需修改或重新导出模型，可另行下载 Blender 源工程 `ellen-blender-scenes.zip`。
 
@@ -10,8 +10,7 @@
 
 - **原生 D3D12 卡通渲染**：使用 Slang 编写着色器，通过 Slang RHI（D3D12）渲染卡通分段阴影、脸部 SDF 光照图、金属与丝袜 MatCap、边缘光及描边。
 - **桌面透明合成与精准点穿**：基于 DirectComposition 预乘 Alpha 合成，逐帧生成透明命中掩码，透明区域自动点击穿透，支持托盘一键「鼠标穿透（锁定操作）」。
-- **统一站坐过渡与物理**：同一套骨架与连续动画时钟完成 **站立 ↔ 双脚着地坐稳 ↔ 翘腿吃棒棒糖** 的平滑插值（支持中途任意时刻无瞬移折返）；拖动拎起时启用 VRM 0.x 尾巴与裙摆弹簧骨骼和碰撞体解算。
-- **可选圆形教室背景**：独立开关，不打断当前服装与站坐进度。开启后实时渲染教室、随风摆动的薄纱窗帘、窗外天空与 2048×2048 太阳阴影，并通过 GPU 后处理实现圆形边缘柔和模糊与透明渐隐。
+- **统一站坐过渡、座椅显隐与物理**：同一套骨架与连续动画时钟完成 **站立 ↔ 双脚着地坐稳 ↔ 翘腿吃棒棒糖** 的平滑插值（支持中途任意时刻无瞬移折返）；坐下与坐姿休息时自动显示座椅与棒棒糖，站立或拎起时自动隐藏座椅；拖动拎起时启用 VRM 0.x 尾巴与裙摆弹簧骨骼和碰撞体解算。
 - **事件语音与口型**：摸头、拎起、放下及站姿待机切换均可触发事件语音，XAudio2 实时播放并驱动 `A/I/U/E/O` 嘴部形态键。
 - **AI 对话、TTS 与本地 STT**：内置 Dear ImGui 对话面板，支持 DeepSeek API 与 Codex 后端、角色设定与长期记忆、对话内指令换装/切动作；可选 GPT-SoVITS 情绪朗读（回退 Windows OneCore）和 `faster-whisper` 本地语音转写。
 
@@ -32,7 +31,7 @@ assets/
     ├── models/
     │   ├── seated/          # School.glb, Maid.glb, Props.glb（纯坐姿回退模型）
     │   ├── standing/        # School.glb, Maid.glb（站姿待机与拎起弹簧骨骼模型）
-    │   └── classroom/       # School.glb, Maid.glb, Classroom.glb, classroom.json, sky.png 等
+    │   └── classroom/       # School.glb, Maid.glb（统一站坐过渡、座椅与棒棒糖模型）
     ├── textures/
     │   ├── shared/          # Female_Face_Lightmap.png, Eff_MatCap_019.png
     │   ├── school/          # EllenOnCampus_Body_{1,2,3}_{N,M,A}.png
@@ -41,7 +40,7 @@ assets/
     └── voices/              # catalog.json, mapping.json, Audio/*.wav（事件语音）
 ```
 
-运行程序时会自动向上查找 `assets/`，也可以通过 `--assets <目录>` 显式指定；站姿与教室模型目录还可分别用 `--standing-assets <目录>` 和 `--classroom-assets <目录>` 单独覆盖。
+运行程序时会自动向上查找 `assets/`，也可以通过 `--assets <目录>` 显式指定；站姿与统一站坐模型目录还可分别用 `--standing-assets <目录>` 和 `--unified-assets <目录>` 单独覆盖。
 
 ## 构建与运行
 
@@ -69,9 +68,9 @@ cmake --build build --config Release --target zzz-ellen-desktop-pet
 # 默认透明桌宠启动（限制 60 FPS）
 .\build\Release\zzz-ellen-desktop-pet.exe --fps 60
 
-# 直接开启圆形教室背景并指定服装与姿势
-.\build\Release\zzz-ellen-desktop-pet.exe --classroom --outfit school --fps 60
-.\build\Release\zzz-ellen-desktop-pet.exe --classroom --outfit maid --pose seated --fps 60
+# 启动时指定服装与初始姿势
+.\build\Release\zzz-ellen-desktop-pet.exe --outfit school --fps 60
+.\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose seated --fps 60
 
 # 指定自定义资源目录或独立配置目录
 .\build\Release\zzz-ellen-desktop-pet.exe --assets .\assets --data-dir .\out\test-profile
@@ -90,8 +89,8 @@ cmake --install build --config Release --prefix out/runtime
 
 ## 桌面操作与配置
 
-- **菜单与快捷键**：右击艾莲、按鼠标中键或按全局快捷键 `F1` 打开菜单，可换装、坐下休息/站起来、播放待机动作、开关教室背景、打开设置或退出。快捷键可在「设置」中修改。
-- **站坐过渡与教室背景**：按 `Space`、`Enter`、`S` 切换站立与坐下休息；通过右键菜单、托盘菜单或「设置」随时开关「教室背景」（开启时按 `Esc` 也可关闭），不会重置服装与动作进度。
+- **菜单与快捷键**：右击艾莲、按鼠标中键或按全局快捷键 `F1` 打开菜单，可换装、坐下休息/站起来、播放待机动作、打开设置或退出。快捷键可在「设置」中修改。
+- **站坐过渡与座椅显隐**：按 `Space`、`Enter`、`S` 切换站立与坐下休息（支持中途无瞬移折返）；坐下时自动显示座椅并在坐稳后展示棒棒糖，回到站立或拎起时自动隐藏座椅。
 - **人物缩放**：鼠标悬停在艾莲上滚动滚轮，以 10% 为步长在 50%–150% 间缩放。
 - **帧率与显示**：在「设置」中可配置 15–240 FPS 帧率上限（默认 30 FPS）以及右上角实时 FPS 开关。
 - **系统托盘**：支持置顶和「鼠标穿透（锁定操作）」。开启穿透后所有点击落到下层窗口，右击托盘图标关闭穿透即可恢复。
@@ -150,20 +149,20 @@ python -m pip install -r tools/requirements-stt.txt
 ## 离屏渲染与自动化验证
 
 ```powershell
-# 离屏渲染 PNG（支持 --outfit school|maid、--pose standing|seated|drag、--classroom、--render-time）
+# 离屏渲染 PNG（支持 --outfit school|maid、--pose standing|seated|drag、--render-time）
 .\build\Release\zzz-ellen-desktop-pet.exe --outfit school --pose standing --render out\school-stand.png
-.\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose seated --classroom --render out\maid-classroom.png
+.\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose seated --render out\maid-seated.png
 .\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose drag --render-time 0.75 --render out\maid-drag.png
 
 # 自动化冒烟测试（窗口测试需要可见桌面）
 .\build\Release\zzz-ellen-desktop-pet.exe --window-smoke
-.\build\Release\zzz-ellen-desktop-pet.exe --classroom-smoke
+.\build\Release\zzz-ellen-desktop-pet.exe --seat-smoke
 .\build\Release\zzz-ellen-desktop-pet.exe --voice-smoke --outfit maid --pose standing
 ```
 
 ## 辅助工具
 
-- **Blender 场景导出**：[`tools/export_classroom.py`](tools/export_classroom.py) 可从 `ellen-blender-scenes.zip` 中的 Blender 场景工程导出统一站坐与教室 GLB 资源到 `assets/ellen/models/classroom`（支持 `--blend`、`--maid-blend`、`--assets`、`--school-pmx`、`--maid-pmx` 参数）。
+- **Blender 场景导出**：[`tools/export_classroom.py`](tools/export_classroom.py) 可从 `ellen-blender-scenes.zip` 中的 Blender 场景工程导出统一站坐（角色、座椅与棒棒糖）GLB 资源到 `assets/ellen/models/classroom`（支持 `--blend`、`--maid-blend`、`--assets`、`--school-pmx`、`--maid-pmx` 参数）。
 
 ## 免责声明
 

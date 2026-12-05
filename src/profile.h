@@ -34,17 +34,13 @@ struct DesktopSettings {
     static constexpr int maxFrameRate = 240;
     static constexpr float minAvatarScale = .5f;
     static constexpr float maxAvatarScale = 1.5f;
-    static constexpr float minClassroomCameraDistance = .55f;
-    static constexpr float maxClassroomCameraDistance = 1.25f;
 
     bool topmost = true, clickThrough = false;
     Hotkey menu, voice;
     std::size_t outfit = 0;
     int frameRateLimit = 30;
     float avatarScale = 1.f;
-    float classroomCameraDistance = .78f;
     bool showFps = false;
-    bool classroomBackground = false;
     bool avatarPerspective = true;
     bool chatEnabled = false;
     bool voiceInputEnabled = false;

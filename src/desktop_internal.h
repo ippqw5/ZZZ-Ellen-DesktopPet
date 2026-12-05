@@ -48,7 +48,6 @@ enum MenuAction : UINT {
     openChat,
     stopMotion,
     toggleFps,
-    toggleClassroom,
     togglePerspective,
     toggleChatEnabled,
     toggleVoiceInput,
@@ -133,7 +132,7 @@ struct DesktopPlayback {
         const Scene* headScene;
         WindowSize projection;
         double seconds;
-        bool seated, handlePickup, needsRegion, holdRegionOpen, classroomBackground, unifiedFrame;
+        bool seated, handlePickup, needsRegion, holdRegionOpen, unifiedFrame;
     };
 
     struct PointerDrag {
@@ -149,7 +148,7 @@ struct DesktopPlayback {
     Microsoft::WRL::ComPtr<IDCompositionVisual> backdrop;
     const std::filesystem::path& assets;
     const std::filesystem::path& standingAssets;
-    const std::filesystem::path& classroomAssets;
+    const std::filesystem::path& unifiedAssets;
     const ProfilePaths& profile;
     DesktopSettings settings;
     std::optional<VoiceReactions> speech;
@@ -186,7 +185,6 @@ struct DesktopPlayback {
     bool hitRegionExpanded = false, hitRegionSuspended = false;
     bool maskCurrent = false;
     bool compositionDirty = false;
-    bool composedClassroomBg = false;
     bool composedPerspective = true;
     std::vector<std::optional<DesktopScene>> scenes;
     std::vector<std::optional<DesktopScene>> unifiedScenes;
@@ -217,8 +215,8 @@ struct DesktopPlayback {
     DesktopPlayback(const CharacterSpec& character, Renderer& renderer, Scene scene, IDXGIFactory2* factory,
         IDCompositionDevice* composition, IDCompositionVisual* root, IDCompositionVisual* visual, HWND avatar,
         const std::filesystem::path& assets, const std::filesystem::path& standingAssets,
-        const std::filesystem::path& classroomAssets, const ProfilePaths& profile, DesktopSettings initialSettings,
-        bool seated, bool startInClassroom);
+        const std::filesystem::path& unifiedAssets, const ProfilePaths& profile, DesktopSettings initialSettings,
+        bool seated);
     ~DesktopPlayback();
 
     void addTrayIcon();
@@ -226,7 +224,6 @@ struct DesktopPlayback {
     void registerHotkeys();
     bool hasUnifiedSeat() const;
     bool canStand() const { return hasUnifiedSeat() || !standingAssets.empty(); }
-    bool canClassroom() const { return hasUnifiedSeat(); }
     bool voiceInputActive() const { return settings.chatEnabled && settings.voiceInputEnabled; }
     bool voiceReplyActive() const { return settings.chatEnabled && settings.voiceReplyEnabled; }
     double elapsed() const { return std::chrono::duration<double>(Clock::now() - started).count(); }
@@ -241,7 +238,6 @@ struct DesktopPlayback {
     DesktopScene& loadUnifiedScene(std::size_t selected);
     DesktopScene& getUnifiedScene();
     DesktopScene& getScene(bool seated);
-    void setClassroomBackground(bool enabled);
     void setAvatarPerspective(bool enabled);
     void setChatFeatures(bool chatEnabled, bool voiceInputEnabled, bool voiceReplyEnabled);
     void zoom(int delta, POINT cursor);
@@ -264,16 +260,16 @@ struct DesktopPlayback {
     WindowSize canvasSize() const { return {renderer.canvasWidth(), renderer.canvasHeight()}; }
     POINT canvasToClient(int x, int y) const;
     WindowSize projectionForScale(float scale) const;
-    WindowSize prepareComposition(const DesktopScene& active, WindowPose pose, bool classroomBackground);
-    void placeComposition(WindowSize next, bool classroomBackground, bool unifiedFrame);
+    WindowSize prepareComposition(const DesktopScene& active, WindowPose pose);
+    void placeComposition(WindowSize next, bool unifiedFrame);
     void present();
     void beginMovement(double seconds);
     void finishMovement(double seconds);
     bool startPointerDrag(POINT cursor);
     void dragPointerTo(POINT cursor);
     void endPointerDrag(bool cancel = false);
-    void observeHead(const DesktopScene& active, const Scene* headScene, double seconds, bool classroomBackground);
-    void updateSpeechBubble(const DesktopScene& active, const Scene* headScene, bool classroomBackground);
+    void observeHead(const DesktopScene& active, const Scene* headScene, double seconds);
+    void updateSpeechBubble(const DesktopScene& active, const Scene* headScene);
     void move(HWND window, double seconds, bool deferReadback = false);
     void finishFrame(const PendingFrame& frame, bool gpuReady);
 };
@@ -288,6 +284,6 @@ void checkPanelDrag(DesktopPlayback& playback);
 void checkPanelFollow(DesktopPlayback& playback);
 void checkControls(HWND window, DesktopPlayback& playback);
 void checkEventVoices(DesktopPlayback& playback, const std::filesystem::path& library);
-void checkClassroom(HWND window, DesktopPlayback& playback);
+void checkUnifiedSeat(HWND window, DesktopPlayback& playback);
 
 } // namespace zzz

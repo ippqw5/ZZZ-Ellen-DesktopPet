@@ -538,7 +538,7 @@ StandingBounds ActorRig::measureStanding(std::vector<Primitive>& primitives)
     return bounds;
 }
 
-StandingBounds ActorRig::measureClassroomAvatar(std::vector<Primitive>& primitives)
+StandingBounds ActorRig::measureUnifiedAvatar(std::vector<Primitive>& primitives)
 {
     const float inf = std::numeric_limits<float>::infinity();
     const Bounds empty{{inf, inf, inf}, {-inf, -inf, -inf}};
@@ -549,7 +549,7 @@ StandingBounds ActorRig::measureClassroomAvatar(std::vector<Primitive>& primitiv
         updateSkins();
         applyMeshes(primitives, 0);
         for (const auto& primitive : primitives) {
-            if (primitive.sharedVertices || primitive.classroomOnly) continue;
+            if (primitive.sharedVertices) continue;
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 bounds.world.minimum[axis] = std::min(bounds.world.minimum[axis], primitive.bounds.minimum[axis]);
                 bounds.world.maximum[axis] = std::max(bounds.world.maximum[axis], primitive.bounds.maximum[axis]);
@@ -566,7 +566,7 @@ StandingBounds ActorRig::measureClassroomAvatar(std::vector<Primitive>& primitiv
     };
     for (int i = 0; i <= 8; ++i) {
         current = rest;
-        classroomTransition.sample(classroomTransition.times.back() * i / 8.0, current, false);
+        seatTransition.sample(seatTransition.times.back() * i / 8.0, current, false);
         updateMotionWorld();
         include();
     }
@@ -663,15 +663,14 @@ void Scene::setStandingPlacement(std::array<float, 3> translation, float yawRadi
     rig_->springTime.reset();
 }
 
-void Scene::animateClassroom(double transitionSeconds, double curtainSeconds, const MouthPose& mouth)
+void Scene::animateSeatTransition(double transitionSeconds, double idleSeconds, const MouthPose& mouth)
 {
-    seatedPropsVisible_ = transitionSeconds >= classroomTransitionDuration - 1e-4;
+    seatedPropsVisible_ = transitionSeconds >= seatTransitionDuration - 1e-4;
     auto& rig = *rig_;
     rig.current = rig.rest;
-    rig.classroomTransition.sample(transitionSeconds, rig.current, false);
-    rig.classroomBreeze.sample(curtainSeconds, rig.current, true);
-    const float seatBlend = ease(float((transitionSeconds - (classroomTransitionDuration - 0.45)) / 0.45));
-    if (seatBlend > 1e-4f && curtainSeconds > 0.0) {
+    rig.seatTransition.sample(transitionSeconds, rig.current, false);
+    const float seatBlend = ease(float((transitionSeconds - (seatTransitionDuration - 0.45)) / 0.45));
+    if (seatBlend > 1e-4f && idleSeconds > 0.0) {
         const auto applyLocalDelta = [&](int nodeIndex, float rxDeg, float ryDeg, float rzDeg) {
             if (nodeIndex < 0 || std::size_t(nodeIndex) >= rig.current.size()) return;
             const XMVECTOR delta = XMQuaternionMultiply(
@@ -682,7 +681,7 @@ void Scene::animateClassroom(double transitionSeconds, double curtainSeconds, co
             rig.current[nodeIndex].rotation = XMQuaternionNormalize(
                 XMQuaternionMultiply(delta, rig.current[nodeIndex].rotation));
         };
-        const double t = curtainSeconds;
+        const double t = idleSeconds;
         // Gentle continuous left-leg sway plus periodic playful foot-bob wave.
         const double legCycle = std::fmod(t, 9.0);
         const float burst = ease(float(legCycle / 0.65)) * (1.f - ease(float((legCycle - 3.6) / 0.85)));
@@ -707,15 +706,15 @@ void Scene::animateClassroom(double transitionSeconds, double curtainSeconds, co
     }
     rig.updateMotionWorld();
     rig.updateSkins();
-    rig.applyMeshes(primitives, rig.blink(curtainSeconds), mouth);
+    rig.applyMeshes(primitives, rig.blink(idleSeconds), mouth);
     if (rig.cameraNode >= 0) {
         const auto& cam = rig.world.at(rig.cameraNode);
-        ClassroomCamera next = classroomCamera_.value_or(ClassroomCamera{});
+        UnifiedCamera next = unifiedCamera_.value_or(UnifiedCamera{});
         XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(next.right.data()), XMVector3Normalize(cam.r[0]));
         XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(next.up.data()), XMVector3Normalize(-cam.r[2]));
         XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(next.forward.data()), XMVector3Normalize(-cam.r[1]));
         XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(next.position.data()), cam.r[3]);
-        classroomCamera_ = next;
+        unifiedCamera_ = next;
     }
 }
 

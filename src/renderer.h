@@ -48,14 +48,13 @@ public:
     void coverPose(const Scene& pose, std::size_t scene);
     void render(const Scene* pose = nullptr, std::size_t scene = 0, bool opaque = false, bool prepareHitMask = false,
         rhi::ITexture* presentation = nullptr, std::optional<FrameSignal> ready = {},
-        bool classroomBackground = false, bool circularVignette = false,
         std::optional<ActorOverlay> actorOverlay = {});
     PixelImage readPixels() const;
     bool updateHitMask(std::vector<std::uint32_t>& mask, bool ready = false) const;
     void copyPremultiplied(std::uint8_t* destination, int width, int height,
         int offsetX, int offsetY, int fullWidth, int fullHeight) const;
     void writeCamera(const std::filesystem::path& path, std::size_t scene = 0) const;
-    std::array<float, 3> projectHead(const HeadTarget& head, std::size_t scene, bool classroomBackground = false) const;
+    std::array<float, 3> projectHead(const HeadTarget& head, std::size_t scene) const;
 
     rhi::IDevice* device() const { return device_.get(); }
     rhi::ICommandQueue* queue() const { return queue_.get(); }
@@ -65,8 +64,6 @@ public:
     int canvasHeight() const { return canvasHeight_; }
     void setAvatarPerspective(bool enabled) { avatarPerspective_ = enabled; }
     bool avatarPerspective() const { return avatarPerspective_; }
-    void setClassroomCameraDistance(float distance);
-    float classroomCameraDistance() const { return classroomCameraDistance_; }
 
 private:
     struct Draw {
@@ -75,7 +72,6 @@ private:
         std::uint32_t count;
         float depth;
         std::size_t primitive;
-        bool classroomOnly = false;
         bool seatedOnly = false;
     };
 
@@ -102,31 +98,29 @@ private:
         float avatarPerspNearBoost = 1.f, avatarPerspFarScale = 1.f;
         std::array<float, 4> perspRight, perspUp, perspTowardEye;
         std::array<float, 4> perspClipW{0, 0, 0, 1};
-        std::array<float, 4> classroomOrthoRight{1, 0, 0, 0}, classroomOrthoUp{0, 1, 0, 0}, classroomOrthoTowardEye{0, 0, 1, 0};
+        std::array<float, 4> unifiedOrthoRight{1, 0, 0, 0}, unifiedOrthoUp{0, 1, 0, 0}, unifiedOrthoTowardEye{0, 0, 1, 0};
         std::array<float, 4> cameraPos{0, 0, 1, 2.4f};
-        std::array<float, 4> shadowRight{1, 0, 0, 0}, shadowUp{0, 1, 0, 0}, shadowDepth{0, 0, 1, 0};
         Bounds extents, idleCoverage, pickupCoverage, worldBounds;
         float floor;
         std::optional<Framing> sharedFraming;
-        std::optional<ClassroomCamera> classroomCamera;
+        std::optional<UnifiedCamera> unifiedCamera;
         std::size_t outfit = 0;
         float stockingShaderVariant = 0.0f;
     };
 
     void fitCamera(SceneBuffers& scene) const;
-    void fitClassroomCamera(SceneBuffers& scene, const ClassroomCamera& camera, bool circularVignette) const;
+    void fitUnifiedCamera(SceneBuffers& scene, const UnifiedCamera& camera, bool isotropic) const;
     void resizeTargets(RenderArea area);
     void encodeHitMask(rhi::ICommandEncoder* encoder);
     void encodePresentation(rhi::ICommandEncoder* encoder, rhi::ITexture* target) const;
     int canvasWidth_ = 0, canvasHeight_ = 0;
     RenderArea area_;
     bool stockings_, hasCharLut_ = false, avatarPerspective_ = true;
-    float classroomCameraDistance_ = 0.78f;
     rhi::ComPtr<rhi::IDevice> device_;
     rhi::ComPtr<rhi::ICommandQueue> queue_;
-    rhi::ComPtr<rhi::ITexture> color_, postSource_, coverage_, depth_, shadowMap_, charLut_;
+    rhi::ComPtr<rhi::ITexture> color_, coverage_, depth_, shadowMap_, charLut_;
     rhi::ComPtr<rhi::ITexture> hdrColor_, hdrColorMs_, rimTarget_, rimTargetMs_, normalTarget_, normalTargetMs_;
-    rhi::ComPtr<rhi::IRenderPipeline> solid_, blend_, outline_, shadowPipeline_, postPipeline_;
+    rhi::ComPtr<rhi::IRenderPipeline> solid_, blend_, outline_, shadowPipeline_;
     rhi::ComPtr<rhi::IRenderPipeline> solidZzz_, blendZzz_, outlineZzz_, zzzResolvePipeline_;
     rhi::ComPtr<rhi::IComputePipeline> hitMaskPipeline_;
     rhi::ComPtr<rhi::IBuffer> hitMaskWords_, hitMaskReadback_;

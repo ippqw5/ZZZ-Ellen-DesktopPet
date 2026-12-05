@@ -159,14 +159,15 @@ void collectFaceLandmarks(const Scene& scene, const Primitive& result, ActorRig&
     }
 }
 
-void appendNode(Scene& scene, const tinygltf::Model& model, ActorRig& rig, int nodeIndex,
-    std::size_t imageOffset, bool animated, bool standing, bool classroom = false)
+void appendNode(Scene& scene, tinygltf::Model& model, const std::filesystem::path& glbPath,
+    ActorRig& rig, int nodeIndex, std::vector<std::optional<std::size_t>>& imageRemap,
+    bool animated, bool standing, bool unified = false)
 {
     const auto& character = scene.character();
     const auto& outfitSpec = character.outfit(scene.outfit());
     const auto& node = model.nodes.at(nodeIndex);
     if (animated && node.name == character.headNodeName) rig.headNode = nodeIndex;
-    if (classroom) {
+    if (unified) {
         if (node.name == character.cameraNodeName) rig.cameraNode = nodeIndex;
         else if (node.name == "上半身") rig.clsChest = nodeIndex;
         else if (node.name == "上半身2") rig.clsChest2 = nodeIndex;
@@ -180,28 +181,22 @@ void appendNode(Scene& scene, const tinygltf::Model& model, ActorRig& rig, int n
                 float(node.translation[0]), float(node.translation[1]), float(node.translation[2])};
         }
     }
-    if (node.mesh >= 0) {
+    if (node.mesh >= 0 && !(unified && character.isClassroomOnlyNode(node.name))) {
         const bool isStaticProp = character.isStaticPropNode(node.name);
-        const bool nodeAnimated = animated && (!classroom || !isStaticProp);
-        const bool classroomOnly = classroom && character.isClassroomOnlyNode(node.name);
-        const bool seatedOnly = classroom && character.isSeatedOnlyNode(node.name);
+        const bool nodeAnimated = animated && (!unified || !isStaticProp);
+        const bool seatedOnly = unified && character.isSeatedOnlyNode(node.name);
         int weightNode = -1;
-        if (classroom) {
-            if (!character.morphHostMeshName.empty() && node.name == character.morphHostMeshName)
-                weightNode = findNodeByName(model, character.morphWeightsNodeName);
-            else if (!character.classroomOnlyPrefix.empty() && node.name.starts_with(character.classroomOnlyPrefix))
-                weightNode = findNodeByName(model, node.name + "_Weights");
-        }
+        if (unified && !character.morphHostMeshName.empty() && node.name == character.morphHostMeshName)
+            weightNode = findNodeByName(model, character.morphWeightsNodeName);
         const auto& sourceMesh = model.meshes.at(node.mesh);
         const auto face = faceTargets(character, sourceMesh);
-        // A standing or classroom GLB can draw several materials from the same skinned vertex stream.
+        // A standing or unified GLB can draw several materials from the same skinned vertex stream.
         std::vector<std::pair<PoseSources, std::size_t>> streams;
         for (const auto& mesh : sourceMesh.primitives) {
             if (mesh.mode != TINYGLTF_MODE_TRIANGLES)
                 throw std::runtime_error("Character primitives must be triangles");
             Primitive result;
             result.animated = nodeAnimated;
-            result.classroomOnly = classroomOnly;
             result.seatedOnly = seatedOnly;
             const auto sources = poseSources(mesh, node.skin >= 0, face);
             const auto existing = std::find_if(streams.begin(), streams.end(), [&](const auto& stream) {
@@ -213,7 +208,7 @@ void appendNode(Scene& scene, const tinygltf::Model& model, ActorRig& rig, int n
                 auto pose = readPoseMesh(model, rig, sources, scene.primitives.size(), nodeIndex, node.skin);
                 pose.weightNode = weightNode;
                 bakeVertices(pose, rig.world, rig.skins, result);
-                if (standing || (classroom && nodeAnimated)) streams.emplace_back(sources, scene.primitives.size());
+                if (standing || (unified && nodeAnimated)) streams.emplace_back(sources, scene.primitives.size());
                 if (nodeAnimated) rig.meshes.push_back(std::move(pose));
             }
             if (mesh.indices >= 0) {
@@ -227,18 +222,24 @@ void appendNode(Scene& scene, const tinygltf::Model& model, ActorRig& rig, int n
                 const auto& material = model.materials.at(mesh.material);
                 const auto& pbr = material.pbrMetallicRoughness;
                 for (std::size_t i = 0; i < 4; ++i) result.material.color[i] = float(pbr.baseColorFactor.at(i));
-                result.material.roughness = float(pbr.roughnessFactor);
-                result.material.metallic = float(pbr.metallicFactor);
                 if (material.extras.Has("surface"))
-                    result.material.surface = ClassroomSurface(material.extras.Get("surface").GetNumberAsInt());
+                    result.material.isCharacter = material.extras.Get("surface").GetNumberAsInt() == 2;
                 else if (standing)
-                    result.material.surface = ClassroomSurface::character;
-                if (material.extras.Has("emission"))
-                    result.material.emission = float(material.extras.Get("emission").GetNumberAsDouble());
+                    result.material.isCharacter = true;
                 const auto texture = pbr.baseColorTexture.index;
                 if (texture >= 0) {
                     const auto source = model.textures.at(texture).source;
-                    if (source >= 0) result.material.image = imageOffset + source;
+                    if (source >= 0) {
+                        auto& mapped = imageRemap.at(std::size_t(source));
+                        if (!mapped) {
+                            auto& img = model.images.at(std::size_t(source));
+                            if (img.component != 4 || img.bits != 8)
+                                throw std::runtime_error("Expected an RGBA8 texture in " + glbPath.string());
+                            mapped = scene.images.size();
+                            scene.images.push_back({img.width, img.height, std::move(img.image)});
+                        }
+                        result.material.image = *mapped;
+                    }
                 }
                 if (material.alphaMode == "MASK") result.material.alpha = AlphaMode::mask;
                 if (material.alphaMode == "BLEND") result.material.alpha = AlphaMode::blend;
@@ -255,7 +256,7 @@ void appendNode(Scene& scene, const tinygltf::Model& model, ActorRig& rig, int n
                 if (const auto* rule = character.findMaterialRule(scene.outfit(), name)) {
                     if (rule->forceAlphaBlendWhenExactName && material.name == name)
                         result.material.alpha = AlphaMode::blend;
-                    if (nodeAnimated && !classroomOnly) {
+                    if (nodeAnimated) {
                         result.material.zzzKind = rule->zzzKind;
                         result.material.zzzAtlas = rule->zzzAtlas;
                         result.material.outlineScale = rule->outlineScale;
@@ -270,11 +271,11 @@ void appendNode(Scene& scene, const tinygltf::Model& model, ActorRig& rig, int n
             scene.primitives.push_back(std::move(result));
         }
     }
-    for (int child : node.children) appendNode(scene, model, rig, child, imageOffset, animated, standing, classroom);
+    for (int child : node.children) appendNode(scene, model, glbPath, rig, child, imageRemap, animated, standing, unified);
 }
 
 std::optional<Bounds> appendGlb(Scene& scene, const std::filesystem::path& path, ActorRig* animated,
-    bool standing = false, bool classroom = false)
+    bool standing = false, bool unified = false)
 {
     tinygltf::TinyGLTF loader;
     tinygltf::Model model;
@@ -282,12 +283,7 @@ std::optional<Bounds> appendGlb(Scene& scene, const std::filesystem::path& path,
     const auto bytes = readFile(path);
     if (!loader.LoadBinaryFromMemory(&model, &error, &warning, bytes.data(), unsigned(bytes.size())))
         throw std::runtime_error("Could not read " + path.string() + ": " + error);
-    const auto firstImage = scene.images.size();
-    for (auto& image : model.images) {
-        if (image.component != 4 || image.bits != 8)
-            throw std::runtime_error("Expected an RGBA8 texture in " + path.string());
-        scene.images.push_back({image.width, image.height, std::move(image.image)});
-    }
+    std::vector<std::optional<std::size_t>> imageRemap(model.images.size());
     const auto& roots = model.scenes.at(std::max(model.defaultScene, 0)).nodes;
     ActorRig staticPose;
     auto& rig = animated ? *animated : staticPose;
@@ -295,7 +291,7 @@ std::optional<Bounds> appendGlb(Scene& scene, const std::filesystem::path& path,
     rig.skins = loadSkins(model);
     for (int node : roots) collectPose(model, rig.nodes, node, -1);
     rig.updateTransforms([](const PoseNode& node) { return node.rest; });
-    if (standing || classroom) {
+    if (standing || unified) {
         rig.motionLocal.resize(model.nodes.size());
         rig.rest.resize(model.nodes.size(), {XMVectorZero(), XMQuaternionIdentity(), XMVectorSplatOne()});
         for (const auto& node : rig.nodes) {
@@ -312,11 +308,10 @@ std::optional<Bounds> appendGlb(Scene& scene, const std::filesystem::path& path,
         for (const auto& idle : character.standingIdles)
             rig.standingIdles.push_back(loadClip(model, idle.clipName));
         rig.pickupMotion = loadClip(model, character.pickupClipName);
-    } else if (classroom) {
-        rig.classroomTransition = loadClip(model, character.classroomTransitionClip);
-        rig.classroomBreeze = loadClip(model, character.classroomBreezeClip);
+    } else if (unified) {
+        rig.seatTransition = loadClip(model, character.classroomTransitionClip);
     }
-    for (int node : roots) appendNode(scene, model, rig, node, firstImage, animated != nullptr, standing, classroom);
+    for (int node : roots) appendNode(scene, model, path, rig, node, imageRemap, animated != nullptr, standing, unified);
     return rig.backrest;
 }
 
@@ -423,7 +418,7 @@ Scene loadCharacterScene(const CharacterSpec& character, const std::filesystem::
     return result;
 }
 
-bool hasClassroomAssets(const CharacterSpec& character, const std::filesystem::path& directory)
+bool hasUnifiedAssets(const CharacterSpec& character, const std::filesystem::path& directory)
 {
     bool allOutfits = !character.outfits.empty();
     for (const auto& outfit : character.outfits)
@@ -431,7 +426,7 @@ bool hasClassroomAssets(const CharacterSpec& character, const std::filesystem::p
     return allOutfits || std::filesystem::is_regular_file(directory / "Classroom.glb");
 }
 
-Scene loadClassroomScene(const CharacterSpec& character, const std::filesystem::path& classroomAssets,
+Scene loadUnifiedScene(const CharacterSpec& character, const std::filesystem::path& unifiedAssets,
     std::size_t outfit, const std::filesystem::path& assetsDir)
 {
     Scene result;
@@ -439,25 +434,25 @@ Scene loadClassroomScene(const CharacterSpec& character, const std::filesystem::
     result.character_ = &character;
     result.outfit_ = outfit < character.outfits.size() ? outfit : character.defaultOutfitIndex;
     result.rig_ = std::make_unique<ActorRig>();
-    result.classroomCamera_.emplace();
+    result.unifiedCamera_.emplace();
     const std::string folder(outfitSpec.id);
-    auto glb = classroomAssets / outfitSpec.glbFilename;
-    if (!std::filesystem::is_regular_file(glb)) glb = classroomAssets / "Classroom.glb";
+    auto glb = unifiedAssets / outfitSpec.glbFilename;
+    if (!std::filesystem::is_regular_file(glb)) glb = unifiedAssets / "Classroom.glb";
     appendGlb(result, glb, result.rig_.get(), false, true);
     result.standingRootOffset_ = result.rig_->standingRootOffset;
     if (!outfitSpec.stockingMaterial.empty() &&
         std::none_of(result.primitives.begin(), result.primitives.end(),
             [](const Primitive& primitive) { return primitive.material.stockings; }))
-        throw std::runtime_error(folder + " classroom stocking material is missing");
-    auto maps = classroomAssets / "Stockings";
+        throw std::runtime_error(folder + " unified stocking material is missing");
+    auto maps = unifiedAssets / "Stockings";
     if (!std::filesystem::is_regular_file(maps / folder / "A.png") && !assetsDir.empty())
         maps = character.texturesDir(assetsDir) / "stockings";
     const auto stockings = maps / folder;
     result.stockingMaps = {readPng(stockings / "A.png"), readPng(stockings / "M.png"),
         readPng(stockings / "N.png"), readPng(maps / "MatCap.png")};
-    loadZzzMaps(result, assetsDir, classroomAssets);
-    result.standingBounds_ = result.rig_->measureClassroomAvatar(result.primitives);
-    result.animateClassroom(0, 0);
+    loadZzzMaps(result, assetsDir, unifiedAssets);
+    result.standingBounds_ = result.rig_->measureUnifiedAvatar(result.primitives);
+    result.animateSeatTransition(0, 0);
     return result;
 }
 

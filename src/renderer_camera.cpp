@@ -159,7 +159,7 @@ void Renderer::coverPose(const Scene& pose, std::size_t scene)
     bool needsGrowth = false;
     const int pad = avatarPerspective_ ? 4 : 2;
     for (const auto& primitive : pose.primitives) {
-        if (!primitive.animated || primitive.sharedVertices || primitive.classroomOnly ||
+        if (!primitive.animated || primitive.sharedVertices ||
             (primitive.seatedOnly && !pose.showSeatedProps()))
             continue;
         const auto estimate = avatarPerspective_
@@ -228,23 +228,15 @@ void Renderer::fitCamera(SceneBuffers& scene) const
     const float farOffset = std::max(0.f, perspTargetZ - lo[2]);
     scene.avatarPerspNearBoost = distance / std::max(0.5f, distance - nearOffset);
     scene.avatarPerspFarScale = distance / (distance + farOffset);
-    if (scene.classroomCamera)
-        fitClassroomCamera(scene, *scene.classroomCamera, true);
+    if (scene.unifiedCamera)
+        fitUnifiedCamera(scene, *scene.unifiedCamera, true);
 }
 
-void Renderer::setClassroomCameraDistance(float distance)
+void Renderer::fitUnifiedCamera(SceneBuffers& scene, const UnifiedCamera& camera, bool isotropic) const
 {
-    classroomCameraDistance_ = std::clamp(distance, 0.55f, 1.25f);
-    for (auto& scene : scenes_) {
-        if (scene.classroomCamera)
-            fitClassroomCamera(scene, *scene.classroomCamera, true);
-    }
-}
-
-void Renderer::fitClassroomCamera(SceneBuffers& scene, const ClassroomCamera& camera, bool circularVignette) const
-{
+    constexpr float defaultCameraDistance = 0.78f;
     float xScale = 1.f, yScale = 1.f;
-    if (circularVignette) {
+    if (isotropic) {
         // Isotropic physical-pixel framing: 1m horizontally and 1m vertically map to equal pixels.
         const float w = float(std::max(1, area_.width));
         const float h = float(std::max(1, area_.height));
@@ -273,7 +265,7 @@ void Renderer::fitClassroomCamera(SceneBuffers& scene, const ClassroomCamera& ca
         subject[1] - camera.position[1],
         subject[2] - camera.position[2]};
     const float baseDepth = std::max(0.8f, dot3(toSubject, camera.forward));
-    const float dolly = baseDepth * (1.f - classroomCameraDistance_);
+    const float dolly = baseDepth * (1.f - defaultCameraDistance);
     const std::array<float, 3> camPos{
         camera.position[0] + camera.forward[0] * dolly,
         camera.position[1] + camera.forward[1] * dolly,
@@ -287,14 +279,14 @@ void Renderer::fitClassroomCamera(SceneBuffers& scene, const ClassroomCamera& ca
     scene.perspUp = {camera.up[0] * yScale, camera.up[1] * yScale, camera.up[2] * yScale, -posUp * yScale};
     scene.perspTowardEye = {camera.forward[0] * zA, camera.forward[1] * zA, camera.forward[2] * zA, -posFwd * zA + zB};
     scene.perspClipW = {camera.forward[0], camera.forward[1], camera.forward[2], -posFwd};
-    const float effDepth = std::max(0.5f, baseDepth * classroomCameraDistance_);
+    const float effDepth = std::max(0.5f, baseDepth * defaultCameraDistance);
     const float orthoDepth = std::max(0.5f, effDepth - 0.20f);
     const float orthoX = xScale / orthoDepth;
     const float orthoY = yScale / orthoDepth;
     const float subjEye = -dot3(subject, camera.forward);
-    scene.classroomOrthoRight = {camera.right[0] * orthoX, camera.right[1] * orthoX, camera.right[2] * orthoX, -posRight * orthoX};
-    scene.classroomOrthoUp = {camera.up[0] * orthoY, camera.up[1] * orthoY, camera.up[2] * orthoY, -posUp * orthoY};
-    scene.classroomOrthoTowardEye = {-camera.forward[0], -camera.forward[1], -camera.forward[2], -subjEye};
+    scene.unifiedOrthoRight = {camera.right[0] * orthoX, camera.right[1] * orthoX, camera.right[2] * orthoX, -posRight * orthoX};
+    scene.unifiedOrthoUp = {camera.up[0] * orthoY, camera.up[1] * orthoY, camera.up[2] * orthoY, -posUp * orthoY};
+    scene.unifiedOrthoTowardEye = {-camera.forward[0], -camera.forward[1], -camera.forward[2], -subjEye};
     scene.cameraPos = {camPos[0], camPos[1], camPos[2], effDepth};
 }
 
@@ -319,16 +311,16 @@ void Renderer::shareFraming(std::size_t first, std::size_t second)
     fitCamera(b);
 }
 
-std::array<float, 3> Renderer::projectHead(const HeadTarget& head, std::size_t scene, bool classroomBackground) const
+std::array<float, 3> Renderer::projectHead(const HeadTarget& head, std::size_t scene) const
 {
     const auto& buffers = scenes_.at(scene);
-    const bool hasUnifiedCam = buffers.classroomCamera.has_value();
-    const bool usePersp = hasUnifiedCam ? (classroomBackground || avatarPerspective_) : avatarPerspective_;
+    const bool hasUnifiedCam = buffers.unifiedCamera.has_value();
+    const bool usePersp = avatarPerspective_;
     const auto& right = hasUnifiedCam
-        ? (usePersp ? buffers.perspRight : buffers.classroomOrthoRight)
+        ? (usePersp ? buffers.perspRight : buffers.unifiedOrthoRight)
         : (usePersp ? buffers.avatarPerspRight : buffers.right);
     const auto& up = hasUnifiedCam
-        ? (usePersp ? buffers.perspUp : buffers.classroomOrthoUp)
+        ? (usePersp ? buffers.perspUp : buffers.unifiedOrthoUp)
         : (usePersp ? buffers.avatarPerspUp : buffers.up);
     const float w = hasUnifiedCam
         ? (usePersp ? std::max(0.1f, projectPlane(head.center, buffers.perspClipW)) : 1.f)

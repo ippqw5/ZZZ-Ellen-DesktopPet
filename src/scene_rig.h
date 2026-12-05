@@ -111,7 +111,7 @@ struct ActorRig {
     DirectX::XMMATRIX root = DirectX::XMMatrixIdentity();
     std::vector<MotionClip> standingIdles;
     MotionClip pickupMotion;
-    MotionClip classroomTransition, classroomBreeze;
+    MotionClip seatTransition;
     std::vector<LocalTransform> rest, current, last;
     std::vector<DirectX::XMMATRIX> motionLocal;
     SpringBones springs;
@@ -154,7 +154,7 @@ struct ActorRig {
         const MouthPose& mouth, bool simulate, std::optional<ManualIdle> manual,
         std::optional<double> idleSeconds = std::nullopt);
     StandingBounds measureStanding(std::vector<Primitive>& primitives);
-    StandingBounds measureClassroomAvatar(std::vector<Primitive>& primitives);
+    StandingBounds measureUnifiedAvatar(std::vector<Primitive>& primitives);
 };
 
 } // namespace zzz

@@ -165,7 +165,6 @@ struct ChatPanel::State {
     HWND avatar = nullptr, hud = nullptr;
     std::size_t outfit = 0;
     std::string desktopPose;
-    bool desktopClassroom = false;
     std::vector<PetAction> pendingActions;
     std::vector<ChatMessage> saved;
     std::wstring pending, partial, queuedBubbleSend;
@@ -492,7 +491,6 @@ struct ChatPanel::State {
         process.write({{"op", "send"}, {"id", id}, {"text", utf8(input)},
             {"outfit", std::string(character.outfit(outfit).displayNameUtf8)},
             {"pose", desktopPose},
-            {"classroom", desktopClassroom},
             {"tts", allowReplyTts}});
         activeId = id;
         audioId = allowReplyTts ? id : 0;
@@ -1448,10 +1446,9 @@ void ChatPanel::mute()
     catch (const std::exception& error) { state_->report(error); }
 }
 
-void ChatPanel::setDesktopContext(std::string poseLabel, bool classroomBackground)
+void ChatPanel::setDesktopContext(std::string poseLabel)
 {
     state_->desktopPose = std::move(poseLabel);
-    state_->desktopClassroom = classroomBackground;
 }
 
 void ChatPanel::tick(std::size_t outfit)

@@ -65,18 +65,13 @@ ACTION_MOTION_MAP = {
     "thinking": "thinking", "托腮": "thinking", "托腮思考": "thinking", "思考": "thinking",
     "curious": "curious", "抬手": "curious", "抬手轻动": "curious", "挥手": "curious", "好奇": "curious",
 }
-ACTION_CLASSROOM_MAP = {
-    "on": "on", "true": "on", "open": "on", "开启": "on", "打开": "on", "开": "on",
-    "off": "off", "false": "off", "close": "off", "关闭": "off", "关": "off", "透明": "off",
-}
 ROLE_RULES = """
-只参与艾莲的桌宠角色对话。当前服装、姿势、教室背景和玩家称呼以本轮应用状态为准，称呼可以自然省略。
+只参与艾莲的桌宠角色对话。当前服装、姿势和玩家称呼以本轮应用状态为准，称呼可以自然省略。
 回复开头使用一个情绪标签 [calm]、[lazy]、[happy]、[tsundere] 或 [serious]（仅在开头使用一次，不要在后续段落重复），然后直接输出适合朗读的简短台词。
 当本轮提供了 [相关绝区零记忆与背景设定] 时，用艾莲第一人称自然带出，不要像百科词条一样背诵。
-当且仅当用户明确要求你换服装、切换动作/姿势或开关教室背景时，在回复末尾附加对应的不可见动作标签（可附加多个），否则绝不输出动作标签：
+当且仅当用户明确要求你换服装或切换动作/姿势时，在回复末尾附加对应的不可见动作标签（可附加多个），否则绝不输出动作标签：
 - 换装：[act: outfit=school]（校服）或 [act: outfit=maid]（女仆装）
 - 动作：[act: motion=seated]（坐下休息）、[act: motion=stand]（站起来）、[act: motion=campus]（城市站立）、[act: motion=relaxed]（抱臂放松）、[act: motion=thinking]（托腮思考）、[act: motion=curious]（抬手轻动）、[act: motion=auto]（自动轮播）
-- 教室背景：[act: classroom=on]（打开教室背景）或 [act: classroom=off]（关闭教室背景/恢复透明桌宠）
 若用户只是闲聊提到或明确说“别换/不要动”，不要输出 [act: ...]。
 只有网页搜索开关开启且用户在本轮明确要求联网时才可搜索。来源链接置于回复末尾的 [来源] 之后。
 禁止命令、文件、MCP、委派等非对话操作。仅用户明确表达长期偏好或约定时，可在末尾附加 [mem: 简洁事实]。
@@ -100,8 +95,6 @@ def parse_actions(raw: str) -> list[tuple[str, str]]:
                     item = ("outfit", ACTION_OUTFIT_MAP[v])
                 elif k in ("motion", "pose", "动作", "姿势") and v in ACTION_MOTION_MAP:
                     item = ("motion", ACTION_MOTION_MAP[v])
-                elif k in ("classroom", "background", "bg", "教室", "背景") and v in ACTION_CLASSROOM_MAP:
-                    item = ("classroom", ACTION_CLASSROOM_MAP[v])
             else:
                 v = token.lower()
                 if v in ACTION_OUTFIT_MAP:
@@ -669,7 +662,7 @@ class Bridge:
                 self.recordings.pop(ident, None)
             self.emit("transcript", **response)
 
-    def chat(self, work, query, outfit, config, allow_speech, pose="", classroom=None):
+    def chat(self, work, query, outfit, config, allow_speech, pose="", *_ignored, **_extra):
         stream = ReplyStream()
         attempted = False
         emitted_actions = set()
@@ -702,8 +695,6 @@ class Bridge:
             state_parts = [f"当前服装：{outfit}"]
             if pose:
                 state_parts.append(f"当前动作：{pose}")
-            if classroom is not None:
-                state_parts.append(f"教室背景：{'开启' if classroom else '关闭'}")
             state_parts.append(f"玩家称呼：{json.dumps(config.get('playerName') or '绳匠', ensure_ascii=False)}")
             context = (
                 f"[当前本地时间：{now:%Y-%m-%d} 星期{weekday_zh} {now:%H:%M}]\n"
@@ -781,7 +772,7 @@ class Bridge:
                 allow_speech = bool(request.get("tts", True)) and bool(self.tts_config.get("enabled", True))
                 self.chat_queue.submit(self.chat, self.active, request["text"], request["outfit"],
                                        self.config.copy(), allow_speech,
-                                       str(request.get("pose", "")), request.get("classroom"))
+                                       str(request.get("pose", "")))
             elif op in ("stop", "mute"):
                 if self.latest:
                     self.latest.mute.set()
