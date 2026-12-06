@@ -11,6 +11,7 @@
 ![Graphics](https://img.shields.io/badge/Renderer-Slang%20%C2%B7%20D3D12-E84072?style=flat-square)
 ![Agents](https://img.shields.io/badge/Agents-Codex%20%C2%B7%20DSH%20%C2%B7%20Antigravity%20%C2%B7%20ACP-3b82f6?style=flat-square)
 ![Voice](https://img.shields.io/badge/Voice-faster--whisper%20%C2%B7%20GPT--SoVITS-8b5cf6?style=flat-square)
+![License](https://img.shields.io/badge/License-GPL--3.0-22c55e?style=flat-square)
 
 [快速开始](#快速开始免编译) · [动态效果](#动态效果) · [主要特性](#主要特性) · [架构概览](#架构概览) · [桌面操作](#桌面操作与配置) · [Agent 与语音](#通用-agent-文字语音与活动) · [构建与运行](#构建与运行)
 
@@ -269,6 +270,8 @@ python -m pip install -r tools/requirements-stt.txt
 
 - **Blender 场景导出**：[`tools/export_classroom.py`](tools/export_classroom.py) 可从 `ellen-blender-scenes.zip` 中的 Blender 场景工程导出统一站坐（角色、座椅与棒棒糖）GLB 资源到 `assets/ellen/models/classroom`（支持 `--blend`、`--maid-blend`、`--assets`、`--school-pmx`、`--maid-pmx` 参数）。
 
-## 免责声明
+## 开源协议与免责声明
 
-本项目为非官方粉丝技术向开源桌宠项目，与《绝区零》（Zenless Zone Zero）及米哈游（miHoYo / HoYoverse）无任何隶属或合作关系。角色形象与设定版权归原作者所有，仅供学习与技术交流，请勿用于任何商业用途。
+- **源代码协议**：本项目的原创源代码基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。
+- **游戏资产声明**：Release 及 `assets/` 中的角色模型、贴图、语音与设定素材版权归《绝区零》原版权方（米哈游 / HoYoverse）所有，**不适用 GPL-3.0 授权**，仅供个人学习与技术交流，禁止用于任何商业用途。
+- **免责声明**：本项目为非官方粉丝技术向开源桌宠项目，与《绝区零》（Zenless Zone Zero）及米哈游（miHoYo / HoYoverse）无任何隶属或合作关系。
