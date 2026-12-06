@@ -4,10 +4,50 @@ import contextlib
 import ctypes
 import json
 import os
+from pathlib import Path
 import sys
 import time
 
 DEFAULT_INITIAL_PROMPT = "简体中文。艾莲，圆鲨鲨，绳匠，绝区零，校服，女仆装，Codex，Antigravity，DeepSeek，MCP，subagent。"
+_DLL_DIR_HANDLES: list[object] = []
+
+
+def _register_nvidia_dll_dirs() -> None:
+    """Make pip-installed nvidia-cublas-cu12 / nvidia-cudnn-cu12 DLLs discoverable on Windows."""
+    if sys.platform != "win32":
+        return
+    seen: set[str] = set()
+    candidates: list[Path] = []
+    for entry in sys.path:
+        if not entry:
+            continue
+        nvidia_root = Path(entry) / "nvidia"
+        if not nvidia_root.is_dir():
+            continue
+        for sub in ("cublas", "cudnn", "cuda_runtime"):
+            bin_dir = nvidia_root / sub / "bin"
+            if bin_dir.is_dir():
+                candidates.append(bin_dir)
+    if not candidates:
+        return
+    current_path = os.environ.get("PATH", "")
+    path_parts = [p for p in current_path.split(os.pathsep) if p]
+    prepend: list[str] = []
+    for bin_dir in candidates:
+        resolved = str(bin_dir.resolve())
+        key = resolved.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if hasattr(os, "add_dll_directory"):
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(resolved))
+        except OSError:
+            pass
+        if all(p.lower() != key for p in path_parts):
+            prepend.append(resolved)
+    if prepend:
+        os.environ["PATH"] = os.pathsep.join(prepend + path_parts)
 
 
 def _process_ram_mb() -> float:
@@ -101,6 +141,7 @@ def _resolve_device_and_compute(device: str, compute_type: str) -> tuple[str, st
 
 
 def _load_model(model_name: str, device: str, compute_type: str, download_root: str | None):
+    _register_nvidia_dll_dirs()
     from faster_whisper import WhisperModel
 
     dev, comp = _resolve_device_and_compute(device, compute_type)

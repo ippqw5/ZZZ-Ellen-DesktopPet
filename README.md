@@ -67,7 +67,7 @@
 ### 三步启动（纯 3D 桌宠模式）
 
 1. 前往本仓库 **GitHub Releases** 下载便携包 **`ZZZ-Ellen-DesktopPet-win64.zip`**（已内置程序、Slang/DXC 运行库及全部模型、贴图和事件语音）。
-2. 将压缩包解压到任意文件夹。
+2. 将压缩包解压到任意目录（会生成 `ZZZ-Ellen-DesktopPet/` 文件夹）。
 3. 双击目录内的 **`zzz-ellen-desktop-pet.exe`** 即可启动。
 
 > [!TIP]
@@ -75,23 +75,42 @@
 > - 未安装 Python 或 AI Agent 时可正常体验完整 3D 桌宠（换装、站坐、拎起物理、52 条事件语音与口型同步）；也可在「设置 → Agent」中关闭「启用 Agent 交互」隐藏底部悬浮胶囊。
 > - 常用操作：右击艾莲或按 `F1` 打开菜单，按 `Space` / `Enter` / `S` 切换站立与坐下休息，鼠标悬停滚轮缩放，详见 [桌面操作与配置](#桌面操作与配置)。
 
-### 可选：开启 AI Agent 对话与语音交互
+### 可选：一键配置 Python 环境（AI Agent 对话与语音交互）
 
-如果想在桌宠中接入 AI 对话或语音功能（同样不需要 C++ 编译器）：
+如果想启用 AI 对话、MCP 控制或语音功能（无需 C++ 编译器），直接双击解压目录中的 **`setup-python.bat`**（或在终端运行 `.\setup-python.ps1`），按需求选择档位即可。所有档位共用隔离虚拟环境 `.venv\` 与同一份 `config/ellen/chat/` 配置，**随时可再次运行脚本从低档无损升级到高档**：
 
-- **AI 对话**：安装 **Python 3**，以及你想使用的 Agent CLI（如 Codex / DSH / Antigravity 或其他 ACP Agent），启动桌宠后在「设置 → Agent → 后端配置」一键检测添加即可。
-- **麦克风转写（STT）**：在解压目录下执行 `python -m pip install -r tools/requirements-stt.txt`。
-- **艾莲语音朗读（TTS）**：参考下方 [语音朗读（TTS）](#语音朗读tts) 配置 GPT-SoVITS 环境与权重。
+| 档位 | 参数名 | 依赖要求 | 解锁能力 |
+| :---: | :--- | :--- | :--- |
+| **0** | *(无需运行脚本)* | 无 Python | 纯 3D 桌宠、双服装、站坐与物理、52 条内置中文事件语音与口型 |
+| **1** | `agent` | **Python 3.10+**（纯标准库，0 个 pip 包） | AI 文字对话（Codex / DSH / Antigravity / ACP）、MCP 看屏幕/控桌宠、Windows OneCore 中文语音朗读 |
+| **2** | `stt-cpu` | 档位 1 + `faster-whisper==1.2.1` | 额外解锁本地麦克风语音转写（CPU `int8`，无 NVIDIA 独显可用） |
+| **3** | `stt-cuda` | 档位 2 + `nvidia-cublas-cu12` / `cudnn-cu12` | NVIDIA GPU 加速语音转写（`cuda/float16`，免装系统 CUDA Toolkit；无 GPU 自动回退 CPU） |
+| **4** | `gpt-sovits` | 档位 3 + 已有 GPT-SoVITS API 或本地环境 | 接入艾莲微调 GPT-SoVITS 5 档情绪流式朗读（自动校验并写入 `chat/tts.json`） |
+
+```powershell
+# 查看当前已安装的档位与环境状态
+.\setup-python.ps1 -Status
+
+# 命令行一键安装或原位升级（国内用户推荐加 -Mirror tuna）
+.\setup-python.ps1 -Tier agent
+.\setup-python.ps1 -Tier stt-cpu -Mirror tuna
+.\setup-python.ps1 -Tier stt-cuda -Mirror tuna
+.\setup-python.ps1 -Tier gpt-sovits -GptSovitsUrl http://127.0.0.1:9880/tts
+```
+
+> [!NOTE]
+> - 启用 AI 对话还需安装至少一个受支持的 Agent CLI（Codex / DSH / Antigravity 或自定义 ACP），启动桌宠后在「设置 → Agent → 后端配置」一键检测添加即可。
+> - 未检测到 Python 3.10+ 时，脚本支持通过 `winget` 自动安装用户级 Python 3.12（无需管理员权限）。
 
 如需修改代码或自行从源码编译，请直接查看 [构建与运行](#构建与运行)。
 
 ## 主要特性
 
 - **原生 D3D12 ZZZ 卡通渲染**：使用 Slang 编写着色器，通过 Slang RHI（D3D12）执行三阶段管线（2048×2048 角色自阴影、3-MRT 4×MSAA GBuffer、全屏 Deferred Resolve + LUT + 屏幕空间深度边缘光），还原卡通分段阴影、脸部 SDF 光照图、金属与丝袜 MatCap 及角色描边。
-- **桌面透明合成与精准点穿**：基于 DirectComposition 预乘 Alpha 合成，逐帧生成透明命中掩码，透明区域自动点击穿透，支持托盘一键「鼠标穿透（锁定操作）」。
+- **桌面透明合成与精准点穿**：基于 DirectComposition 预乘 Alpha 合成，逐帧生成透明命中掩码，透明区域自动点击穿透，支持托盘一键或全局快捷键切换「鼠标穿透（锁定操作）」。
 - **统一站坐过渡、座椅显隐与物理**：同一套骨架与连续动画时钟完成 **站立 ↔ 双脚着地坐稳 ↔ 翘腿吃棒棒糖** 的平滑插值（支持中途任意时刻无瞬移折返）；坐下与坐姿休息时自动显示座椅与棒棒糖，站立或拎起时自动隐藏座椅；拖动拎起时启用 VRM 0.x 尾巴与裙摆弹簧骨骼和碰撞体解算。
 - **事件语音与口型**：摸头、拎起、放下及站姿待机切换均可触发事件语音，XAudio2 实时播放并驱动 `A/I/U/E/O` 嘴部形态键。
-- **通用 Agent 接入、MCP 控制与语音交互**：通过常驻 `agent_bridge.py` 接入 **Codex**（`app-server` 多路复用）、**DSH**、**Antigravity (`agy acp`)** 及任意自定义 ACP stdio Agent，支持启动后在设置界面一键检测添加并热切换模型、思考强度与各家原生权限模式；内置本地 loopback HTTP 服务与 `ellen_mcp.py`，支持 Agent 直接控制坐下/换装/说话与跨 Agent 共享长期记忆；语音输入支持自适应 VAD、`faster-whisper` 本地转写、高频短口令直通与 GPT-SoVITS 情绪按句流式朗读（不安装 Agent 也可关闭「启用 Agent 交互」纯享 3D 桌宠模式）。
+- **通用 Agent 接入、MCP 控制与语音交互**：通过常驻 `agent_bridge.py` 接入 **Codex**（`app-server` 多路复用）、**DSH**、**Antigravity (`agy acp`)** 及任意自定义 ACP stdio Agent，支持启动后在设置界面一键检测添加并热切换模型、思考强度与各家原生权限模式；内置本地 loopback HTTP 服务与 `ellen_mcp.py`，支持 Agent 直接控制坐下/换装/说话、原生看屏幕（可独立开关）与跨 Agent 共享长期记忆；语音输入支持自适应 VAD、`faster-whisper` 本地转写、高频短口令直通与 Windows OneCore / GPT-SoVITS 情绪按句流式朗读（不安装 Agent 也可关闭「启用 Agent 交互」纯享 3D 桌宠模式）。
 
 ## 架构概览
 
@@ -99,7 +118,7 @@
 flowchart LR
     subgraph Desktop["Ellen 3D 原生桌面端 (C++20 / Win32)"]
         Render["Slang + D3D12 渲染器\n(4xMSAA GBuffer / 自阴影 / 描边)"]
-        DComp["DirectComposition 透明合成\n统一悬浮胶囊 & 3 页设置面板"]
+        DComp["DirectComposition 透明合成\n统一悬浮胶囊 & 4 页设置面板"]
         VoiceLoop["VoiceLoop 语音循环\n(自适应 VAD / 短口令直通 / XAudio2)"]
         LocalHTTP["LocalServer\n(127.0.0.1 HTTP / 共享记忆)"]
         Render --- DComp
@@ -109,7 +128,7 @@ flowchart LR
 
     subgraph Speech["本地语音服务 (可选 Python)"]
         STT["stt_server.py\n(faster-whisper)"]
-        TTS["tts_server.py\n(Ellen GPT-SoVITS 情绪朗读)"]
+        TTS["tts_server.py\n(Windows OneCore / GPT-SoVITS)"]
     end
 
     subgraph Bridge["通用 Agent 宿主 (agent_bridge.py)"]
@@ -128,7 +147,7 @@ flowchart LR
     DSH --> MCP
     Agy --> MCP
     CustomACP --> MCP
-    MCP -->|"姿态 / 换装 / 说话 / 记忆"| LocalHTTP
+    MCP -->|"姿态 / 换装 / 说话 / 截屏 / 记忆"| LocalHTTP
 ```
 
 ## 技术栈
@@ -137,8 +156,8 @@ flowchart LR
 | :--- | :--- |
 | **运行时与界面** | C++20、Win32、DirectComposition、Dear ImGui、XAudio2 |
 | **渲染与资产** | Slang、Slang RHI（D3D12）、tinygltf（GLB）、VRM 0.x 弹簧骨骼 |
-| **Agent 与 MCP** | Python 3、常驻 `agent_bridge.py`（`codex` / `acp` 适配器）、`ellen_mcp.py`（stdio MCP）、WinSock2 Loopback HTTP |
-| **语音链路** | `faster-whisper`（本地 STT）、Ellen `GPT-SoVITS`（5 档情绪流式 TTS） |
+| **Agent 与 MCP** | Python 3.10+（纯标准库）、常驻 `agent_bridge.py`（`codex` / `acp` 适配器）、`ellen_mcp.py`（stdio MCP）、WinSock2 Loopback HTTP |
+| **语音链路** | `faster-whisper`（本地 STT）、Windows OneCore（默认兜底 TTS） / Ellen `GPT-SoVITS`（5 档情绪流式 TTS） |
 | **构建系统** | CMake 3.28+、MSVC（Visual Studio 2022） |
 
 ## 资源目录结构
@@ -157,7 +176,7 @@ assets/
     │   ├── school/          # EllenOnCampus_Body_{1,2,3}_{N,M,A}.png
     │   ├── maid/            # Ellen_Body_Map{1,2}_{N,M,A}.png
     │   └── stockings/       # MatCap.png, school/{A,M,N}.png, maid/{A,M,N}.png
-    └── voices/              # catalog.json, mapping.json, Audio/*.wav（事件语音）
+    └── voices/              # catalog.json, mapping.json, *.wav（52 条中文事件语音）
 ```
 
 运行程序时会自动向上查找 `assets/`，也可以通过 `--assets <目录>` 显式指定；站姿与统一站坐模型目录还可分别用 `--standing-assets <目录>` 和 `--unified-assets <目录>` 单独覆盖。
@@ -170,7 +189,7 @@ assets/
 - Visual Studio 2022（包含「使用 C++ 的桌面开发」）
 - CMake 3.28+
 - Slang（可通过 Windows Vulkan SDK 安装，或传入 `-Dslang_DIR=<Slang CMake 路径>`）
-- Python 3（仅在启用 AI 对话、TTS 或麦克风语音输入时需要）
+- Python 3.10+（仅在启用 AI 对话、TTS 或麦克风语音输入时需要，可用 `tools/setup-python.ps1` 一键配置）
 
 ### 编译与启动
 
@@ -213,7 +232,7 @@ cmake --install build --config Release --prefix out/runtime
 - **站坐过渡与座椅显隐**：按 `Space`、`Enter`、`S` 切换站立与坐下休息（支持中途无瞬移折返）；坐下时自动显示座椅并在坐稳后展示棒棒糖，回到站立或拎起时自动隐藏座椅。
 - **人物缩放**：鼠标悬停在艾莲上滚动滚轮，以 10% 为步长在 50%–150% 间缩放。
 - **帧率与显示**：在「设置」中可配置 15–240 FPS 帧率上限（默认 30 FPS）以及右上角实时 FPS 开关。
-- **系统托盘**：支持置顶和「鼠标穿透（锁定操作）」。开启穿透后所有点击落到下层窗口，右击托盘图标关闭穿透即可恢复。
+- **系统托盘与鼠标穿透**：支持置顶和「鼠标穿透（锁定操作）」（可在托盘右键切换，也可在设置中绑定全局穿透快捷键；穿透锁定状态下仍可通过语音热键与艾莲交互）。
 - **配置目录**：原生设置采用便携模式，默认保存在可执行文件同级的 `config/ellen` 目录（可通过 `--data-dir <目录>` 覆盖；首次启动时若检测到旧版 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen` 会自动迁移）。
 
 ## 事件语音
@@ -235,16 +254,20 @@ Ellen 进程内启动仅监听 `127.0.0.1` 随机端口的本地服务（令牌�
 
 ### 语音朗读（TTS）
 
-语音回复使用 [`tools/tts_server.py`](tools/tts_server.py) 加载微调好的 Ellen GPT-SoVITS 模型，按句流式合成并支持 5 档情绪路由（`calm` / `lazy` / `happy` / `tsundere` / `serious`）。在 `chat/config.json` 中配置 `pythonExecutable`（也会自动查找名为 `zzz-ellen-desktopPet` 的 conda 环境），在 `chat/tts.json` 中配置 `gptSovitsRoot`、`gptSovitsConfig`、`emotionRefsPath`。也可以通过 `gptSovitsUrl` 连接已加载 Ellen 权重的 `api_v2.py`。
+语音回复使用 [`tools/tts_server.py`](tools/tts_server.py)：未配置 GPT-SoVITS 时默认使用零依赖的 **Windows OneCore 中文系统语音** 兜底；配置后可加载微调好的 Ellen GPT-SoVITS 模型，按句流式合成并支持 5 档情绪路由（`calm` / `lazy` / `happy` / `tsundere` / `serious`）。可直接运行 `setup-python.bat` 选择档位 4 自动配置，或在 `chat/config.json` 中配置 `pythonExecutable`（也会自动查找名为 `zzz-ellen-desktopPet` 的 conda 环境），在 `chat/tts.json` 中配置 `gptSovitsRoot`、`gptSovitsConfig`、`emotionRefsPath`（或通过 `gptSovitsUrl` 连接已加载 Ellen 权重的 `api_v2.py`）。
 
 ### 麦克风输入（STT）
 
 按全局语音快捷键（默认 `Ctrl+Alt+V`，可在设置中修改或删除绑定）或点击胶囊体内的麦克风图标开始语音聊天。本地自适应噪声门限 VAD 检测停顿后自动转写；开启「语音短口令直通」时，「坐下」「站起来」「换校服」「换女仆装」「恢复自动」等精确短口令将毫秒级直接执行而不消耗 Agent token。
 
-本地转写使用 [`tools/stt_server.py`](tools/stt_server.py) 与 `faster-whisper`：
+本地转写使用 [`tools/stt_server.py`](tools/stt_server.py) 与 `faster-whisper`，推荐直接运行 `setup-python.bat` 选择档位 2（CPU）或档位 3（NVIDIA CUDA），或手动安装：
 
 ```powershell
+# CPU 档（无 NVIDIA GPU 时使用 int8）
 python -m pip install -r tools/requirements-stt.txt
+
+# NVIDIA GPU 档（附带 CUDA 12 运行库，免装系统 CUDA Toolkit）
+python -m pip install -r tools/requirements-stt-cuda.txt
 ```
 
 可在用户配置目录的 `chat/stt.json` 中配置 `model`（默认 `small`）、`downloadRoot` 及麦克风名称（默认复用 `chat/config.json` 的统一 Python 环境）。
@@ -266,6 +289,7 @@ python -m pip install -r tools/requirements-stt.txt
 
 ## 辅助工具
 
+- **一键 Python 环境配置**：[`tools/setup-python.ps1`](tools/setup-python.ps1) / [`tools/setup-python.bat`](tools/setup-python.bat) 支持 4 档位隔离 `.venv\` 环境安装与低档到高档原位升级（`agent` / `stt-cpu` / `stt-cuda` / `gpt-sovits`），自动合并写入便携配置并执行模块自检。
 - **Blender 场景导出**：[`tools/export_classroom.py`](tools/export_classroom.py) 可从 `ellen-blender-scenes.zip` 中的 Blender 场景工程导出统一站坐（角色、座椅与棒棒糖）GLB 资源到 `assets/ellen/models/classroom`（支持 `--blend`、`--maid-blend`、`--assets`、`--school-pmx`、`--maid-pmx` 参数）。
 
 ## 开源协议与免责声明

@@ -62,8 +62,9 @@ set(ellen_assets "${ELLEN_ASSET_SOURCE}/ellen")
 install(TARGETS zzz-ellen-desktop-pet RUNTIME DESTINATION .)
 install(FILES ${ELLEN_SLANG_RUNTIME} shaders/ellen.slang shaders/InternalLut_Char_1024x32.png
     tools/agent_bridge.py tools/ellen_mcp.py tools/tts_server.py tools/stt_server.py
+    tools/setup-python.ps1 tools/setup-python.bat
     README.md LICENSE DESTINATION .)
-install(FILES tools/requirements-stt.txt DESTINATION tools)
+install(FILES tools/requirements-stt.txt tools/requirements-stt-cuda.txt DESTINATION tools)
 install(DIRECTORY tools/agent_adapters DESTINATION .
     PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 install(DIRECTORY tools/hooks DESTINATION tools
