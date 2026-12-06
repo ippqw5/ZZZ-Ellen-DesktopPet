@@ -61,8 +61,13 @@ set(ellen_assets "${ELLEN_ASSET_SOURCE}/ellen")
 
 install(TARGETS zzz-ellen-desktop-pet RUNTIME DESTINATION .)
 install(FILES ${ELLEN_SLANG_RUNTIME} shaders/ellen.slang shaders/InternalLut_Char_1024x32.png
-    tools/agent_bridge.py tools/ellen_mcp.py tools/tts_server.py tools/stt_server.py DESTINATION .)
-install(DIRECTORY tools/agent_adapters DESTINATION .)
+    tools/agent_bridge.py tools/ellen_mcp.py tools/tts_server.py tools/stt_server.py
+    README.md DESTINATION .)
+install(FILES tools/requirements-stt.txt DESTINATION tools)
+install(DIRECTORY tools/agent_adapters DESTINATION .
+    PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+install(DIRECTORY tools/hooks DESTINATION tools
+    PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 install(DIRECTORY knowledge DESTINATION .)
 install(FILES "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/WinPixEventRuntime.dll" DESTINATION . OPTIONAL)
 install(DIRECTORY "${ellen_assets}/models" DESTINATION assets/ellen OPTIONAL

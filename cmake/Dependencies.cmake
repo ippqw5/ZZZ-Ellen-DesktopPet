@@ -41,8 +41,14 @@ if(ELLEN_DXC_DLL)
     set(SLANG_RHI_FETCH_DXC OFF CACHE BOOL "" FORCE)
     list(APPEND ELLEN_SLANG_RUNTIME "${ELLEN_DXC_DLL}")
     get_filename_component(ellen_dxc_directory "${ELLEN_DXC_DLL}" DIRECTORY)
-    if(EXISTS "${ellen_dxc_directory}/dxil.dll")
-        list(APPEND ELLEN_SLANG_RUNTIME "${ellen_dxc_directory}/dxil.dll")
+    file(GLOB ellen_windows_kit_bins LIST_DIRECTORIES true
+        "C:/Program Files (x86)/Windows Kits/10/bin/*/x64"
+        "C:/Program Files/Windows Kits/10/bin/*/x64")
+    list(SORT ellen_windows_kit_bins ORDER DESCENDING)
+    find_file(ELLEN_DXIL_DLL dxil.dll
+        HINTS "${ellen_dxc_directory}" ${ellen_windows_kit_bins} ENV PATH)
+    if(ELLEN_DXIL_DLL)
+        list(APPEND ELLEN_SLANG_RUNTIME "${ELLEN_DXIL_DLL}")
     endif()
 else()
     set(SLANG_RHI_FETCH_DXC ON CACHE BOOL "" FORCE)

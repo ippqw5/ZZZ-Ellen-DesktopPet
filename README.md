@@ -1,25 +1,112 @@
+<div align="center">
+
+<img src="media/ellen-icon.png" width="112" alt="ZZZ-Ellen-DesktopPet Icon" />
+
 # ZZZ-Ellen-DesktopPet
 
-基于 C++20、Slang 与 Direct3D 12 的《绝区零》**艾莲·乔（Ellen Joe）** Windows 原生 3D 桌面宠物。
+**基于 C++20、Slang 与 Direct3D 12 的《绝区零》艾莲·乔（Ellen Joe）Windows 原生 3D 桌面宠物**
 
-桌宠以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡（坐下自动显示座椅与棒棒糖、站起隐藏）、拎起与弹簧骨骼物理、52 条中文事件语音与口型同步，以及可选的多后端通用 AI Agent（Codex / DSH / Antigravity / 自定义 ACP）文字、语音与 MCP 控制。
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64-1e2230?style=flat-square&logo=windows&logoColor=white)
+![Language](https://img.shields.io/badge/C%2B%2B-20-1e2230?style=flat-square&logo=cplusplus&logoColor=white)
+![Graphics](https://img.shields.io/badge/Renderer-Slang%20%C2%B7%20D3D12-E84072?style=flat-square)
+![Agents](https://img.shields.io/badge/Agents-Codex%20%C2%B7%20DSH%20%C2%B7%20Antigravity%20%C2%B7%20ACP-3b82f6?style=flat-square)
+![Voice](https://img.shields.io/badge/Voice-faster--whisper%20%C2%B7%20GPT--SoVITS-8b5cf6?style=flat-square)
 
+[动态效果](#动态效果) · [主要特性](#主要特性) · [架构概览](#架构概览) · [构建与运行](#构建与运行) · [桌面操作](#桌面操作与配置) · [Agent 与语音](#通用-agent-文字语音与活动)
+
+<br />
+
+<img src="media/showcase-hero.webp" width="100%" alt="Ellen Joe 3D Showcase: School & Maid Outfits, Standing & Seated" />
+
+<sub>原生 D3D12 4×MSAA 卡通渲染 · 校服 / 女仆装双服装 · 站立待机与坐姿休息（含座椅与棒棒糖）</sub>
+
+</div>
+
+<br />
+
+桌宠以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡（坐下自动显示座椅与棒棒糖、站起隐藏）、拎起与 VRM 弹簧骨骼物理、52 条中文事件语音与口型同步，以及可选的多后端通用 AI Agent（Codex / DSH / Antigravity / 自定义 ACP）文字、语音与 MCP 控制。
+
+> [!IMPORTANT]
 > **资源获取**：为保持 Git 仓库轻量，模型、贴图与语音等二进制资产通过本仓库的 **GitHub Releases** 分发。运行前请下载 `ellen-assets.zip` 并解压到仓库根目录（生成 `assets/ellen/`）；如需修改或重新导出模型，可另行下载 Blender 源工程 `ellen-blender-scenes.zip`。
+
+## 动态效果
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="media/demo-seat-transition.webp" width="380" alt="Unified Stand and Seat Transition Demo" />
+      <br />
+      <b>站坐连续过渡 · 座椅与棒棒糖自动显隐</b>
+      <br />
+      <sub>同一套骨架平滑插值，中途任意时刻可无瞬移折返</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="media/demo-pickup-physics.webp" width="380" alt="Pickup Motion and VRM Spring-Bone Physics Demo" />
+      <br />
+      <b>拎起交互 · VRM 0.x 弹簧骨骼物理</b>
+      <br />
+      <sub>拖动拎起实时解算尾巴、头发与裙摆碰撞体物理</sub>
+    </td>
+  </tr>
+</table>
+</div>
 
 ## 主要特性
 
-- **原生 D3D12 卡通渲染**：使用 Slang 编写着色器，通过 Slang RHI（D3D12）渲染卡通分段阴影、脸部 SDF 光照图、金属与丝袜 MatCap、边缘光及描边。
+- **原生 D3D12 ZZZ 卡通渲染**：使用 Slang 编写着色器，通过 Slang RHI（D3D12）执行三阶段管线（2048×2048 角色自阴影、3-MRT 4×MSAA GBuffer、全屏 Deferred Resolve + LUT + 屏幕空间深度边缘光），还原卡通分段阴影、脸部 SDF 光照图、金属与丝袜 MatCap 及角色描边。
 - **桌面透明合成与精准点穿**：基于 DirectComposition 预乘 Alpha 合成，逐帧生成透明命中掩码，透明区域自动点击穿透，支持托盘一键「鼠标穿透（锁定操作）」。
 - **统一站坐过渡、座椅显隐与物理**：同一套骨架与连续动画时钟完成 **站立 ↔ 双脚着地坐稳 ↔ 翘腿吃棒棒糖** 的平滑插值（支持中途任意时刻无瞬移折返）；坐下与坐姿休息时自动显示座椅与棒棒糖，站立或拎起时自动隐藏座椅；拖动拎起时启用 VRM 0.x 尾巴与裙摆弹簧骨骼和碰撞体解算。
 - **事件语音与口型**：摸头、拎起、放下及站姿待机切换均可触发事件语音，XAudio2 实时播放并驱动 `A/I/U/E/O` 嘴部形态键。
 - **通用 Agent 接入、MCP 控制与语音交互**：通过常驻 `agent_bridge.py` 接入 **Codex**（`app-server` 多路复用）、**DSH**、**Antigravity (`agy acp`)** 及任意自定义 ACP stdio Agent，支持启动后在设置界面一键检测添加并热切换模型、思考强度与各家原生权限模式；内置本地 loopback HTTP 服务与 `ellen_mcp.py`，支持 Agent 直接控制坐下/换装/说话与跨 Agent 共享长期记忆；语音输入支持自适应 VAD、`faster-whisper` 本地转写、高频短口令直通与 GPT-SoVITS 情绪按句流式朗读（不安装 Agent 也可关闭「启用 Agent 交互」纯享 3D 桌宠模式）。
 
+## 架构概览
+
+```mermaid
+flowchart LR
+    subgraph Desktop["Ellen 3D 原生桌面端 (C++20 / Win32)"]
+        Render["Slang + D3D12 渲染器\n(4xMSAA GBuffer / 自阴影 / 描边)"]
+        DComp["DirectComposition 透明合成\n统一悬浮胶囊 & 3 页设置面板"]
+        VoiceLoop["VoiceLoop 语音循环\n(自适应 VAD / 短口令直通 / XAudio2)"]
+        LocalHTTP["LocalServer\n(127.0.0.1 HTTP / 共享记忆)"]
+        Render --- DComp
+        DComp --- VoiceLoop
+        DComp --- LocalHTTP
+    end
+
+    subgraph Speech["本地语音服务 (可选 Python)"]
+        STT["stt_server.py\n(faster-whisper)"]
+        TTS["tts_server.py\n(Ellen GPT-SoVITS 情绪朗读)"]
+    end
+
+    subgraph Bridge["通用 Agent 宿主 (agent_bridge.py)"]
+        Codex["Codex\n(app-server)"]
+        DSH["DSH\n(ACP stdio)"]
+        Agy["Antigravity\n(agy acp)"]
+        CustomACP["自定义 ACP Agent"]
+    end
+
+    MCP["ellen_mcp.py\n(stdio MCP 工具)"]
+
+    VoiceLoop <--> STT
+    VoiceLoop <--> TTS
+    DComp <-->|"JSON-Lines"| Bridge
+    Codex --> MCP
+    DSH --> MCP
+    Agy --> MCP
+    CustomACP --> MCP
+    MCP -->|"姿态 / 换装 / 说话 / 记忆"| LocalHTTP
+```
+
 ## 技术栈
 
-- **运行时与界面**：C++20、Win32、DirectComposition、Dear ImGui、XAudio2
-- **渲染与资产**：Slang、Slang RHI（D3D12）、tinygltf（GLB）
-- **Agent 宿主与语音服务**：Python 3、常驻 `agent_bridge.py`（`codex` / `acp` 适配器）、`ellen_mcp.py`（stdio MCP）、本地 loopback HTTP 服务（WinSock2），以及语音链路所需的 faster-whisper 和 Ellen GPT-SoVITS 模型
-- **构建系统**：CMake 3.28+、MSVC（Visual Studio 2022）
+| 模块 | 技术选型 |
+| :--- | :--- |
+| **运行时与界面** | C++20、Win32、DirectComposition、Dear ImGui、XAudio2 |
+| **渲染与资产** | Slang、Slang RHI（D3D12）、tinygltf（GLB）、VRM 0.x 弹簧骨骼 |
+| **Agent 与 MCP** | Python 3、常驻 `agent_bridge.py`（`codex` / `acp` 适配器）、`ellen_mcp.py`（stdio MCP）、WinSock2 Loopback HTTP |
+| **语音链路** | `faster-whisper`（本地 STT）、Ellen `GPT-SoVITS`（5 档情绪流式 TTS） |
+| **构建系统** | CMake 3.28+、MSVC（Visual Studio 2022） |
 
 ## 资源目录结构
 
