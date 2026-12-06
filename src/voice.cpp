@@ -387,6 +387,7 @@ Bindings loadBindings(const fs::path& catalog, const fs::path& mapping)
 struct BindingFile {
     fs::path path;
     fs::file_time_type modified;
+    std::uintmax_t size = 0;
     bool operator==(const BindingFile&) const = default;
 };
 }
@@ -418,7 +419,9 @@ struct VoiceReactions::State {
         if (file.empty()) file = library / name;
         std::error_code error;
         const auto time = fs::last_write_time(file, error);
-        return {std::move(file), time};
+        error.clear();
+        const auto size = fs::file_size(file, error);
+        return {std::move(file), time, error ? 0 : size};
     }
 
     void refresh(double seconds, bool force = false)

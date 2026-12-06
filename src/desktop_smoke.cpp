@@ -737,25 +737,26 @@ void checkEventVoices(DesktopPlayback& playback, const std::filesystem::path& li
     if (speech.update(playback.elapsed()).speaking)
         throw std::runtime_error("The old outfit kept speaking after being replaced");
 
-    if (!speech.react(VoiceTrigger::head, 10))
+    const double base = playback.elapsed();
+    if (!speech.react(VoiceTrigger::head, base + 10))
         throw std::runtime_error("Head reaction did not recover after the cooldown");
     waitUntilQuiet();
-    speech.observeIdle(0, 30);
-    if (speech.update(30).speaking) throw std::runtime_error("The first idle triggered speech");
-    speech.observeIdle(1, 31);
-    if (!speech.update(31).speaking) throw std::runtime_error("Idle change did not trigger speech");
+    speech.observeIdle(0, base + 30);
+    if (speech.update(base + 30).speaking) throw std::runtime_error("The first idle triggered speech");
+    speech.observeIdle(1, base + 31);
+    if (!speech.update(base + 31).speaking) throw std::runtime_error("Idle change did not trigger speech");
     waitUntilQuiet();
-    speech.observeIdle(2, 32);
-    if (speech.update(32).speaking) throw std::runtime_error("The shared idle cooldown was ignored");
-    speech.observeIdle(1, 152);
-    if (!speech.update(152).speaking) throw std::runtime_error("Idle speech did not recover after the shared cooldown");
+    speech.observeIdle(2, base + 32);
+    if (speech.update(base + 32).speaking) throw std::runtime_error("The shared idle cooldown was ignored");
+    speech.observeIdle(1, base + 152);
+    if (!speech.update(base + 152).speaking) throw std::runtime_error("Idle speech did not recover after the shared cooldown");
     speech.outfitChanged();
     replaceMapping("{");
-    if (!speech.react(VoiceTrigger::place, 153))
+    if (!speech.react(VoiceTrigger::place, base + 153))
         throw std::runtime_error("An invalid binding edit discarded the last valid settings");
     speech.outfitChanged();
     replaceMapping(R"({"enabled":false,"triggers":[]})");
-    if (speech.react(VoiceTrigger::head, 154))
+    if (speech.react(VoiceTrigger::head, base + 154))
         throw std::runtime_error("Disabling event voices in the settings did not take effect");
     std::puts("Ellen voice: verified output, mouth animation, head pat, pickup/drop, cooldowns, outfit change, and reload");
 }

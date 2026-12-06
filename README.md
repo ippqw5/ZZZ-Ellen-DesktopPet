@@ -12,7 +12,7 @@
 ![Agents](https://img.shields.io/badge/Agents-Codex%20%C2%B7%20DSH%20%C2%B7%20Antigravity%20%C2%B7%20ACP-3b82f6?style=flat-square)
 ![Voice](https://img.shields.io/badge/Voice-faster--whisper%20%C2%B7%20GPT--SoVITS-8b5cf6?style=flat-square)
 
-[动态效果](#动态效果) · [主要特性](#主要特性) · [架构概览](#架构概览) · [构建与运行](#构建与运行) · [桌面操作](#桌面操作与配置) · [Agent 与语音](#通用-agent-文字语音与活动)
+[快速开始](#快速开始免编译) · [动态效果](#动态效果) · [主要特性](#主要特性) · [架构概览](#架构概览) · [桌面操作](#桌面操作与配置) · [Agent 与语音](#通用-agent-文字语音与活动) · [构建与运行](#构建与运行)
 
 <br />
 
@@ -27,7 +27,9 @@
 桌宠以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡（坐下自动显示座椅与棒棒糖、站起隐藏）、拎起与 VRM 弹簧骨骼物理、52 条中文事件语音与口型同步，以及可选的多后端通用 AI Agent（Codex / DSH / Antigravity / 自定义 ACP）文字、语音与 MCP 控制。
 
 > [!IMPORTANT]
-> **资源获取**：为保持 Git 仓库轻量，模型、贴图与语音等二进制资产通过本仓库的 **GitHub Releases** 分发。运行前请下载 `ellen-assets.zip` 并解压到仓库根目录（生成 `assets/ellen/`）；如需修改或重新导出模型，可另行下载 Blender 源工程 `ellen-blender-scenes.zip`。
+> **下载说明**：前往本仓库 **GitHub Releases** 下载 **`ZZZ-Ellen-DesktopPet-win64.zip`**（已内置可执行程序、渲染运行库及全部模型/贴图/事件语音资产）。
+> - **普通用户（免编译直接运行）**：解压后双击 `zzz-ellen-desktop-pet.exe` 即可运行，详见 [快速开始（免编译）](#快速开始免编译)。
+> - **开发者（从源码构建）**：将压缩包内的 `assets/` 目录复制到仓库根目录后再按 [构建与运行](#构建与运行) 编译；如需修改或重新导出模型，可另行从 Releases 下载 Blender 源工程 `ellen-blender-scenes.zip`。
 
 ## 动态效果
 
@@ -51,6 +53,36 @@
   </tr>
 </table>
 </div>
+
+## 快速开始（免编译）
+
+无需安装 Visual Studio、CMake 或 Vulkan SDK，下载预编译便携包即可直接体验：
+
+### 运行环境
+
+- **系统**：Windows 10 / 11 x64（显卡驱动支持 Direct3D 12）
+- **运行库**：多数 Windows 电脑已自带；若首次双击提示缺少 `VCRUNTIME140.dll` 或 `MSVCP140.dll`，安装微软官方 [Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) 即可
+
+### 三步启动（纯 3D 桌宠模式）
+
+1. 前往本仓库 **GitHub Releases** 下载便携包 **`ZZZ-Ellen-DesktopPet-win64.zip`**（已内置程序、Slang/DXC 运行库及全部模型、贴图和事件语音）。
+2. 将压缩包解压到任意文件夹。
+3. 双击目录内的 **`zzz-ellen-desktop-pet.exe`** 即可启动。
+
+> [!TIP]
+> - 所有设置默认便携保存在可执行文件同级的 `config/ellen/` 目录，不写注册表、无需管理员权限；删除文件夹即可完全卸载。
+> - 未安装 Python 或 AI Agent 时可正常体验完整 3D 桌宠（换装、站坐、拎起物理、52 条事件语音与口型同步）；也可在「设置 → Agent」中关闭「启用 Agent 交互」隐藏底部悬浮胶囊。
+> - 常用操作：右击艾莲或按 `F1` 打开菜单，按 `Space` / `Enter` / `S` 切换站立与坐下休息，鼠标悬停滚轮缩放，详见 [桌面操作与配置](#桌面操作与配置)。
+
+### 可选：开启 AI Agent 对话与语音交互
+
+如果想在桌宠中接入 AI 对话或语音功能（同样不需要 C++ 编译器）：
+
+- **AI 对话**：安装 **Python 3**，以及你想使用的 Agent CLI（如 Codex / DSH / Antigravity 或其他 ACP Agent），启动桌宠后在「设置 → Agent → 后端配置」一键检测添加即可。
+- **麦克风转写（STT）**：在解压目录下执行 `python -m pip install -r tools/requirements-stt.txt`。
+- **艾莲语音朗读（TTS）**：参考下方 [语音朗读（TTS）](#语音朗读tts) 配置 GPT-SoVITS 环境与权重。
+
+如需修改代码或自行从源码编译，请直接查看 [构建与运行](#构建与运行)。
 
 ## 主要特性
 
@@ -110,7 +142,7 @@ flowchart LR
 
 ## 资源目录结构
 
-从 GitHub Releases 下载 `ellen-assets.zip` 并解压到仓库根目录（或可执行文件同级目录）后，目录结构如下：
+从 GitHub Releases 下载 `ZZZ-Ellen-DesktopPet-win64.zip` 后，包内 `assets/` 目录结构如下（从源码构建时将其复制到仓库根目录即可）：
 
 ```text
 assets/
