@@ -6,7 +6,6 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace zzz {
 struct ProfilePaths {
@@ -24,9 +23,11 @@ struct WindowSize {
 };
 
 struct Hotkey {
-    unsigned key, modifiers;
+    unsigned key = 0, modifiers = 0;
     bool operator==(const Hotkey&) const = default;
+    bool empty() const { return key == 0; }
     bool valid() const;
+    static constexpr Hotkey unbound() { return {0, 0}; }
 };
 
 struct DesktopSettings {
@@ -42,30 +43,12 @@ struct DesktopSettings {
     float avatarScale = 1.f;
     bool showFps = false;
     bool avatarPerspective = true;
-    bool chatEnabled = false;
-    bool voiceInputEnabled = false;
-    bool voiceReplyEnabled = false;
-};
-
-struct AgentModelOption {
-    std::string id;
-    std::string label;
-};
-
-struct ChatProviderSettings {
-    std::string provider = "dsh";
-    std::string dshModel = "deepseek-flash";
-    std::string codexModel = "gpt-6.2-sol";
-
-    bool operator==(const ChatProviderSettings&) const = default;
-    std::string& modelFor(std::string_view name) { return name == "codex" ? codexModel : dshModel; }
-    const std::string& modelFor(std::string_view name) const { return name == "codex" ? codexModel : dshModel; }
+    bool agentEnabled = true;
+    std::string workspacePersonaMode = "light"; // "off" | "light" | "full"
+    bool fastVoiceCommands = true;
 };
 
 DesktopSettings loadDesktopSettings(const CharacterSpec& character, const ProfilePaths& profile);
 void saveWindowSettings(const CharacterSpec& character, const ProfilePaths& profile, const DesktopSettings& settings);
 void saveHotkeys(const ProfilePaths& profile, const DesktopSettings& settings);
-std::vector<AgentModelOption> availableAgentModels(std::string_view provider);
-ChatProviderSettings loadChatProviderSettings(const ProfilePaths& profile);
-void saveChatProviderSettings(const ProfilePaths& profile, const ChatProviderSettings& settings);
-}
+} // namespace zzz

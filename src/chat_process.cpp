@@ -1,5 +1,6 @@
 #include "chat_process.h"
 
+#include <shlobj.h>
 #include <wincrypt.h>
 
 #include <array>
@@ -18,26 +19,61 @@ struct Pipe {
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, TRUE};
         HANDLE input = nullptr, output = nullptr;
         if (!CreatePipe(&input, &output, &attributes, 0))
-            throw std::runtime_error("Could not open the chat service pipe");
+            throw std::runtime_error("Could not open the agent service pipe");
         reader.reset(input);
         writer.reset(output);
         if (!SetHandleInformation(readHere ? input : output, HANDLE_FLAG_INHERIT, 0))
-            throw std::runtime_error("Could not set chat pipe inheritance");
+            throw std::runtime_error("Could not set agent pipe inheritance");
     }
 };
 
-fs::path chatPython(const ProfilePaths& profile)
+fs::path configuredPython(const ProfilePaths& profile, const char* relativePath)
 {
-    const auto path = profile.find("CodexChat/tts.json");
-    if (!path.empty()) {
+    const auto path = profile.find(relativePath);
+    if (path.empty()) return {};
+    try {
         std::ifstream input(path);
-        const auto config = Json::parse(input);
+        const auto config = Json::parse(input, nullptr, false);
+        if (!config.is_object()) return {};
         const auto configured = config.value("pythonExecutable", std::string{});
-        if (!configured.empty() && fs::is_regular_file(fs::path(wide(configured)))) return fs::path(wide(configured));
+        if (!configured.empty()) {
+            const auto candidate = fs::path(wide(configured));
+            if (fs::is_regular_file(candidate)) return candidate;
+        }
+    } catch (...) {}
+    return {};
+}
+
+fs::path namedCondaPython(std::wstring_view envName)
+{
+    PWSTR home = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &home))) return {};
+    const fs::path envList = fs::path(home) / ".conda" / "environments.txt";
+    CoTaskMemFree(home);
+    std::ifstream input(envList);
+    if (!input) return {};
+    std::string line;
+    while (std::getline(input, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ' || line.back() == '\t'))
+            line.pop_back();
+        if (line.empty()) continue;
+        const fs::path envDir(wide(line));
+        if (envDir.filename().native() == envName) {
+            const auto exe = envDir / "python.exe";
+            if (fs::is_regular_file(exe)) return exe;
+        }
     }
+    return {};
+}
+
+fs::path agentPython(const ProfilePaths& profile)
+{
+    if (auto configured = configuredPython(profile, "chat/config.json"); !configured.empty()) return configured;
+    if (auto legacyTts = configuredPython(profile, "chat/tts.json"); !legacyTts.empty()) return legacyTts;
+    if (auto conda = namedCondaPython(L"zzz-ellen-desktopPet"); !conda.empty()) return conda;
     std::wstring result(32768, L'\0');
     const auto n = SearchPathW(nullptr, L"python.exe", nullptr, DWORD(result.size()), result.data(), nullptr);
-    if (!n || n >= result.size()) throw std::runtime_error("Python was not found. Configure CodexChat/tts.json.");
+    if (!n || n >= result.size()) throw std::runtime_error("Python was not found. Configure chat/config.json.");
     result.resize(n);
     return fs::path(result);
 }
@@ -47,7 +83,7 @@ std::wstring wide(std::string_view text)
 {
     if (text.empty()) return {};
     const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
-    if (!count) throw std::runtime_error("Invalid UTF-8 from the chat service");
+    if (!count) throw std::runtime_error("Invalid UTF-8 from the agent service");
     std::wstring output(count, L'\0');
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), output.data(), count);
     return output;
@@ -92,41 +128,11 @@ std::vector<std::uint8_t> audioBytes(const std::string& encoded)
 
 Json readVoiceSettings(const ProfilePaths& profile)
 {
-    const auto path = profile.find("CodexChat/stt.json");
+    const auto path = profile.find("chat/stt.json");
     if (path.empty()) return Json::object();
     std::ifstream input(path);
-    return Json::parse(input);
-}
-
-VoiceMode configuredMode(const Json& config)
-{
-    return config.value("requireConfirmation", false) ? VoiceMode::confirm : VoiceMode::direct;
-}
-
-void saveVoiceMode(const ProfilePaths& profile, VoiceMode mode)
-{
-    if (profile.native.empty()) return;
-    Json config = Json::object();
-    try {
-        config = readVoiceSettings(profile);
-        if (!config.is_object()) config = Json::object();
-    } catch (...) {
-        config = Json::object();
-    }
-    config["backgroundMode"] = true;
-    config["requireConfirmation"] = (mode == VoiceMode::confirm);
-    const auto path = profile.native / "CodexChat/stt.json";
-    fs::create_directories(path.parent_path());
-    auto temporary = path;
-    temporary += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        output << config.dump(2) << '\n';
-        output.close();
-        if (!output) throw std::runtime_error("Could not write stt.json");
-    }
-    if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-        throw std::runtime_error("Could not replace stt.json");
+    const auto parsed = Json::parse(input, nullptr, false);
+    return parsed.is_object() ? parsed : Json::object();
 }
 
 fs::path temporaryRecording()
@@ -142,22 +148,37 @@ ChatProcess::~ChatProcess()
     stop();
 }
 
-void ChatProcess::start(const ProfilePaths& profile, const fs::path& assets)
+void ChatProcess::startAgent(const ProfilePaths& profile, const fs::path& assets, const fs::path& runtimeJson)
 {
-    const auto python = chatPython(profile);
-    const auto script = executablePath().parent_path() / "chat_bridge.py";
-    if (!fs::is_regular_file(script)) throw std::runtime_error("Missing chat_bridge.py alongside the executable");
+    std::wstring extra = L" --worker host --assets " + commandArgument(fs::absolute(assets).native());
+    if (!runtimeJson.empty()) extra += L" --runtime " + commandArgument(fs::absolute(runtimeJson).native());
+    launch(profile, L"agent_bridge.py", std::move(extra));
+}
+
+void ChatProcess::startAgentWorker(const ProfilePaths& profile, std::wstring_view workerKind)
+{
+    launch(profile, L"agent_bridge.py", L" --worker " + std::wstring(workerKind));
+}
+
+void ChatProcess::launch(const ProfilePaths& profile, const fs::path& scriptName, std::wstring extraArguments)
+{
+    stop();
+    const auto python = agentPython(profile);
+    const auto script = executablePath().parent_path() / scriptName;
+    if (!fs::is_regular_file(script))
+        throw std::runtime_error("Missing " + script.filename().string() + " alongside the executable");
+    if (profile.native.empty())
+        throw std::runtime_error("Missing profile directory for agent service");
     fs::create_directories(profile.native);
     std::wstring arguments = commandArgument(python.native()) + L" -u " + commandArgument(script.native()) +
-        L" --native " + commandArgument(fs::absolute(profile.native).native()) +
-        L" --assets " + commandArgument(fs::absolute(assets).native());
+        L" --native " + commandArgument(fs::absolute(profile.native).native()) + extraArguments;
 
     Pipe stdinPipe(false), stdoutPipe(true);
     Handle job(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
-        throw std::runtime_error("Could not create the chat worker job");
+        throw std::runtime_error("Could not create the agent worker job");
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -166,11 +187,11 @@ void ChatProcess::start(const ProfilePaths& profile, const fs::path& assets)
     PROCESS_INFORMATION created{};
     if (!CreateProcessW(python.c_str(), arguments.data(), nullptr, nullptr, TRUE,
             CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, profile.native.c_str(), &startup, &created))
-        throw std::runtime_error("Could not launch the chat service");
+        throw std::runtime_error("Could not launch the agent service");
     Handle process(created.hProcess), thread(created.hThread);
     if (!AssignProcessToJobObject(job.get(), process.get()) || ResumeThread(thread.get()) == DWORD(-1)) {
         TerminateProcess(process.get(), 1);
-        throw std::runtime_error("Could not start the chat worker job");
+        throw std::runtime_error("Could not start the agent worker job");
     }
     process_ = std::move(process);
     job_ = std::move(job);
@@ -185,6 +206,7 @@ void ChatProcess::stop()
     job_.reset();
     if (reader_.joinable()) reader_.join();
     process_.reset();
+    std::lock_guard lock(mutex_);
     messages_.clear();
 }
 
@@ -193,7 +215,7 @@ void ChatProcess::write(const Json& message)
     auto line = message.dump(-1, ' ', false, Json::error_handler_t::replace) + '\n';
     DWORD bytes = 0;
     if (!input_ || !WriteFile(input_.get(), line.data(), DWORD(line.size()), &bytes, nullptr) || bytes != line.size())
-        throw std::runtime_error("The chat service is not responding");
+        throw std::runtime_error("The agent service is not responding");
 }
 
 std::deque<Json> ChatProcess::drain()

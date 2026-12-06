@@ -18,6 +18,7 @@ public:
     bool recording() const;
     void start(std::wstring_view name);
     void read();
+    std::span<const std::int16_t> samples() const;
     std::vector<std::int16_t> finish();
     void cancel();
 

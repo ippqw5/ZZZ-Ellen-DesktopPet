@@ -87,14 +87,16 @@ LRESULT windowMessage(DesktopPlayback& playback, HWND window, UINT message, WPAR
     case WM_EXITSIZEMOVE:
         playback.finishMovement(playback.elapsed());
         return 0;
-    case WM_WINDOWPOSCHANGED:
-        if (playback.settings.showFps) {
-            const auto flags = reinterpret_cast<const WINDOWPOS*>(lparam)->flags;
-            constexpr UINT unchanged = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
-            if ((flags & unchanged) != unchanged || (flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
-                playback.placeFpsOverlay();
-        }
+    case WM_WINDOWPOSCHANGED: {
+        const auto flags = reinterpret_cast<const WINDOWPOS*>(lparam)->flags;
+        constexpr UINT unchanged = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
+        if (playback.settings.showFps &&
+            ((flags & unchanged) != unchanged || (flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
+            playback.placeFpsOverlay();
+        if (!(flags & SWP_NOMOVE) && playback.agent.controlsWindow())
+            playback.updateAgentControls(playback.elapsed());
         break;
+    }
     case frameMessage:
         playback.tickFrame();
         return 0;
@@ -167,9 +169,9 @@ LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 if (playback->menuOpen) EndMenu();
                 else playback->menu();
             } else if (wparam == voiceHotkeyId && playback->voiceHotkeyRegistered &&
-                playback->voiceInputActive() && matches(playback->settings.voice) && playback->chat) {
+                playback->settings.agentEnabled && matches(playback->settings.voice)) {
                 if (playback->menuOpen) EndMenu();
-                playback->chat->toggleMicrophone(playback->avatar, playback->outfit);
+                playback->agent.useVoice();
             }
         } else return DefWindowProcW(window, message, wparam, lparam);
     } catch (...) {
@@ -410,14 +412,7 @@ SmokeProfile::~SmokeProfile()
 {
     if (directory.empty()) return;
     std::error_code ec;
-    for (const auto name : {"hotkeys.json", "config.json", "history.json", "memory.json", "tts.json", "stt.json", "chat-ui.json"})
-        std::filesystem::remove(directory / "CodexChat" / name, ec);
-    std::filesystem::remove(directory / "CodexChat", ec);
-    std::filesystem::remove(directory / "persona.txt", ec);
-    std::filesystem::remove(directory / "desktop-window.json", ec);
-    std::filesystem::remove(directory / "Voices/mapping.json", ec);
-    std::filesystem::remove(directory / "Voices", ec);
-    std::filesystem::remove(directory, ec);
+    std::filesystem::remove_all(directory, ec);
 }
 
 int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene, const std::filesystem::path& assets,
@@ -467,28 +462,11 @@ int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene,
     const SmokeProfile smokeProfile(smokeTest);
     const auto writeProfile = smokeTest ? ProfilePaths{smokeProfile.directory} : profile;
     DesktopPlayback playback(character, renderer, std::move(scene), factory.Get(), composition.Get(), root.Get(), visual.Get(),
-        window, assets, standingAssets, unifiedAssets, writeProfile, settings, seated);
+        window, assets, standingAssets, unifiedAssets, writeProfile, settings, seated, smokeTest);
     const auto voiceLibrary = character.voicesDir(assets);
     if (!smokeTest) {
         playback.speech.emplace(profile, voiceLibrary);
-        playback.chat.emplace(character, profile, assets, *playback.speech);
-        playback.chat->setVoiceFeatures(playback.voiceInputActive(), playback.voiceReplyActive());
-    } else if (smoke == DesktopCheck::chat || smoke == DesktopCheck::microphone) {
-        std::filesystem::create_directory(writeProfile.native / "CodexChat");
-        const auto seed = [&](const char* path, std::string_view text) {
-            std::ofstream out(writeProfile.native / path);
-            if (!(out << text)) throw std::runtime_error("Could not seed the chat test profile");
-        };
-        seed("persona.txt", "你是一位中文桌宠。用简短的中文台词回答验收问题。");
-        seed("CodexChat/config.json", R"({"webSearchEnabled":false,"timeoutSeconds":45})");
-        seed("CodexChat/history.json", R"({"sessionId":"","messages":[],"contextStartIndex":0})");
-        seed("CodexChat/memory.json", R"({"items":[]})");
-        playback.settings.chatEnabled = true;
-        playback.settings.voiceInputEnabled = true;
-        playback.settings.voiceReplyEnabled = true;
-        playback.speech.emplace(ProfilePaths{}, voiceLibrary);
-        playback.chat.emplace(character, writeProfile, assets, *playback.speech);
-        playback.chat->setVoiceFeatures(true, true);
+        playback.agent.setSpeech(*playback.speech);
     }
     check(composition->Commit(), "commit desktop visual");
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&playback));
@@ -513,7 +491,6 @@ int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene,
     playback.move(window, 0);
     if (!playback.settings.clickThrough) ShowWindow(window, SW_SHOWNOACTIVATE);
     playback.startFrames();
-    if (!smokeTest && playback.chat && playback.voiceReplyActive()) playback.chat->warmSpeech();
     if (smokeTest) {
         if (playback.settings.clickThrough) {
             checkLockedPixels(playback);
@@ -521,27 +498,10 @@ int showDesktop(const CharacterSpec& character, Renderer& renderer, Scene scene,
         }
         if (smoke == DesktopCheck::seat) {
             checkUnifiedSeat(window, playback);
-        } else if (smoke == DesktopCheck::chat) {
-            playback.select(openChat);
-            checkPanelDrag(playback);
-            std::puts("Desktop controls: verified dragging with chat open");
-            playback.chat->tick(playback.outfit);
-            playback.showSettings();
-            playback.drawSettings();
-            checkPanelFollow(playback);
-            playback.closeSettings();
-            playback.chat->check(window, playback.outfit, [&] {
-                const auto action = wearOutfitBase + UINT(playback.alternateOutfit());
-                SendMessageW(window, WM_COMMAND, action, 0);
-                if (playback.failure) std::rethrow_exception(playback.failure);
-            });
-        } else if (smoke == DesktopCheck::voice) checkEventVoices(playback, voiceLibrary);
-        else if (smoke == DesktopCheck::microphone) {
-            const auto shortcut = [&] {
-                const auto binding = playback.settings.voice;
-                SendMessageW(playback.controls, WM_HOTKEY, voiceHotkeyId, MAKELPARAM(binding.modifiers, binding.key));
-            };
-            playback.chat->checkMicrophone(window, playback.outfit, shortcut, voiceLibrary / "your_choice.wav");
+        } else if (smoke == DesktopCheck::voice) {
+            checkEventVoices(playback, voiceLibrary);
+        } else if (smoke == DesktopCheck::agent) {
+            checkAgent(window, playback);
         } else {
             const auto native = clientSize(window);
             std::printf("DirectComposition: native window %dx%d, render target %dx%d\n",

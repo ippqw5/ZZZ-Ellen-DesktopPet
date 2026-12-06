@@ -18,15 +18,11 @@
 namespace zzz {
 using Json = nlohmann::json;
 
-enum class VoiceMode { direct, confirm };
-
 std::wstring wide(std::string_view text);
 std::string utf8(std::wstring_view text);
 std::wstring commandArgument(std::wstring_view value);
 std::vector<std::uint8_t> audioBytes(const std::string& encoded);
 Json readVoiceSettings(const ProfilePaths& profile);
-VoiceMode configuredMode(const Json& config);
-void saveVoiceMode(const ProfilePaths& profile, VoiceMode mode);
 std::filesystem::path temporaryRecording();
 
 struct CloseHandleOnExit {
@@ -38,13 +34,16 @@ class ChatProcess {
 public:
     ~ChatProcess();
 
-    void start(const ProfilePaths& profile, const std::filesystem::path& assets);
+    void startAgent(const ProfilePaths& profile, const std::filesystem::path& assets,
+        const std::filesystem::path& runtimeJson = {});
+    void startAgentWorker(const ProfilePaths& profile, std::wstring_view workerKind);
     void stop();
     bool exists() const { return bool(process_); }
     void write(const Json& message);
     std::deque<Json> drain();
 
 private:
+    void launch(const ProfilePaths& profile, const std::filesystem::path& script, std::wstring extraArguments);
     void read(HANDLE pipe);
 
     Handle process_, job_, input_;

@@ -2,7 +2,7 @@
 
 基于 C++20、Slang 与 Direct3D 12 的《绝区零》**艾莲·乔（Ellen Joe）** Windows 原生 3D 桌面宠物。
 
-桌宠以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡（坐下自动显示座椅与棒棒糖、站起隐藏）、拎起与弹簧骨骼物理、52 条中文事件语音与口型同步，以及流式 AI 对话、情绪朗读与本地麦克风语音输入。
+桌宠以透明窗口运行在 Windows 桌面上，轮廓之外的点击直接穿透到底层窗口。支持**校服 / 女仆装**两套服装、站立与坐下休息的连续过渡（坐下自动显示座椅与棒棒糖、站起隐藏）、拎起与弹簧骨骼物理、52 条中文事件语音与口型同步，以及可选的多后端通用 AI Agent（Codex / DSH / Antigravity / 自定义 ACP）文字、语音与 MCP 控制。
 
 > **资源获取**：为保持 Git 仓库轻量，模型、贴图与语音等二进制资产通过本仓库的 **GitHub Releases** 分发。运行前请下载 `ellen-assets.zip` 并解压到仓库根目录（生成 `assets/ellen/`）；如需修改或重新导出模型，可另行下载 Blender 源工程 `ellen-blender-scenes.zip`。
 
@@ -12,13 +12,13 @@
 - **桌面透明合成与精准点穿**：基于 DirectComposition 预乘 Alpha 合成，逐帧生成透明命中掩码，透明区域自动点击穿透，支持托盘一键「鼠标穿透（锁定操作）」。
 - **统一站坐过渡、座椅显隐与物理**：同一套骨架与连续动画时钟完成 **站立 ↔ 双脚着地坐稳 ↔ 翘腿吃棒棒糖** 的平滑插值（支持中途任意时刻无瞬移折返）；坐下与坐姿休息时自动显示座椅与棒棒糖，站立或拎起时自动隐藏座椅；拖动拎起时启用 VRM 0.x 尾巴与裙摆弹簧骨骼和碰撞体解算。
 - **事件语音与口型**：摸头、拎起、放下及站姿待机切换均可触发事件语音，XAudio2 实时播放并驱动 `A/I/U/E/O` 嘴部形态键。
-- **AI 对话、TTS 与本地 STT**：内置 Dear ImGui 对话面板，支持 DeepSeek API 与 Codex 后端、角色设定与长期记忆、对话内指令换装/切动作；可选 GPT-SoVITS 情绪朗读（回退 Windows OneCore）和 `faster-whisper` 本地语音转写。
+- **通用 Agent 接入、MCP 控制与语音交互**：通过常驻 `agent_bridge.py` 接入 **Codex**（`app-server` 多路复用）、**DSH**、**Antigravity (`agy acp`)** 及任意自定义 ACP stdio Agent，支持启动后在设置界面一键检测添加并热切换模型、思考强度与各家原生权限模式；内置本地 loopback HTTP 服务与 `ellen_mcp.py`，支持 Agent 直接控制坐下/换装/说话与跨 Agent 共享长期记忆；语音输入支持自适应 VAD、`faster-whisper` 本地转写、高频短口令直通与 GPT-SoVITS 情绪按句流式朗读（不安装 Agent 也可关闭「启用 Agent 交互」纯享 3D 桌宠模式）。
 
 ## 技术栈
 
 - **运行时与界面**：C++20、Win32、DirectComposition、Dear ImGui、XAudio2
 - **渲染与资产**：Slang、Slang RHI（D3D12）、tinygltf（GLB）
-- **对话与语音服务**：Python 3、DeepSeek / Codex、GPT-SoVITS（可选）、faster-whisper（可选）
+- **Agent 宿主与语音服务**：Python 3、常驻 `agent_bridge.py`（`codex` / `acp` 适配器）、`ellen_mcp.py`（stdio MCP）、本地 loopback HTTP 服务（WinSock2），以及语音链路所需的 faster-whisper 和 Ellen GPT-SoVITS 模型
 - **构建系统**：CMake 3.28+、MSVC（Visual Studio 2022）
 
 ## 资源目录结构
@@ -89,12 +89,12 @@ cmake --install build --config Release --prefix out/runtime
 
 ## 桌面操作与配置
 
-- **菜单与快捷键**：右击艾莲、按鼠标中键或按全局快捷键 `F1` 打开菜单，可换装、坐下休息/站起来、播放待机动作、打开设置或退出。快捷键可在「设置」中修改。
+- **菜单与快捷键**：右击艾莲、按鼠标中键或按全局快捷键 `F1` 打开菜单，可换装、坐下休息/站起来、播放待机动作、打开设置或退出。快捷键可在「设置」中修改或点击「删除绑定」清空。
 - **站坐过渡与座椅显隐**：按 `Space`、`Enter`、`S` 切换站立与坐下休息（支持中途无瞬移折返）；坐下时自动显示座椅并在坐稳后展示棒棒糖，回到站立或拎起时自动隐藏座椅。
 - **人物缩放**：鼠标悬停在艾莲上滚动滚轮，以 10% 为步长在 50%–150% 间缩放。
 - **帧率与显示**：在「设置」中可配置 15–240 FPS 帧率上限（默认 30 FPS）以及右上角实时 FPS 开关。
 - **系统托盘**：支持置顶和「鼠标穿透（锁定操作）」。开启穿透后所有点击落到下层窗口，右击托盘图标关闭穿透即可恢复。
-- **配置目录**：原生设置默认保存在 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen`（可通过 `--data-dir <目录>` 覆盖）。
+- **配置目录**：原生设置采用便携模式，默认保存在可执行文件同级的 `config/ellen` 目录（可通过 `--data-dir <目录>` 覆盖；首次启动时若检测到旧版 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen` 会自动迁移）。
 
 ## 事件语音
 
@@ -102,41 +102,26 @@ cmake --install build --config Release --prefix out/runtime
 
 语音配置使用 `Voices/catalog.json` 和 `Voices/mapping.json`（优先读取用户配置目录，缺失时读取 `assets/ellen/voices/`）。自定义 WAV 可放入用户配置目录的 `Voices/Audio/` 下（支持 PCM 或 32 位浮点 WAV），JSON 修改约一秒后自动热加载。
 
-## AI 对话、朗读与语音输入
+## 通用 Agent 文字、语音与活动
 
-在右键菜单选择「和艾莲聊天」打开对话面板，角色人设与世界观设定位于 [`knowledge/`](knowledge/README.md)。
+艾莲下方提供极简悬浮胶囊：
 
-### 配置聊天后端
+- **收起态** `[ Chat | 齿轮 ]`：点击 **Chat** 展开统一聊天胶囊，点击 **齿轮** 直达「设置 → Agent」面板（可在其中关闭「启用 Agent 交互」进入纯 3D 桌宠模式）。
+- **展开态** `[ 麦克风 | 声波球 | 扬声器 | 输入栏 | 切换后端 | 历史会话 ]`：
+  - 点击 **麦克风** 或按全局语音快捷键开启/暂停收音；点击 **声波球** 收起胶囊；点击 **扬声器** 开关语音朗读；点击 **输入栏** 展开/收起底部单行输入框（支持手打与语音转写修改后发送）。
+  - 点击各家专属品牌图标（**Codex / DSH / Antigravity / 自定义 ACP**）直接热切换 Agent 后端；点击 **历史会话** 浏览所有后端的历史记录（右端标注所属后端），点选即自动同步对应后端并无缝续聊。
 
-可在设置界面切换后端，或在用户配置目录下编辑 `CodexChat/provider.json`：
+设置窗口整合为 **常规与窗口 / 事件语音 / Agent** 三个标签页，其中 **Agent** 下包含 **会话与配置 / 后端配置 / 长期记忆** 三个子页：可在「后端配置」中自动检测本机已安装的 Codex / DSH / Antigravity 并一键添加、动态拉取可用模型与思考强度、调整各家原生权限模式，修改均持久化写入 `chat/agents.json` 并即时热生效。外部 Codex 会话状态同步见 [`tools/hooks/codex_status_hook.py`](tools/hooks/codex_status_hook.py) 与 [`tools/hooks/codex_hooks.example.json`](tools/hooks/codex_hooks.example.json)。
 
-```json
-{
-  "provider": "deepseek",
-  "providers": {
-    "deepseek": {
-      "model": "deepseek-flash",
-      "apiKeyEnv": "DEEPSEEK_API_KEY",
-      "thinking": false
-    }
-  }
-}
-```
-
-- **DeepSeek**：设置环境变量 `DEEPSEEK_API_KEY`，或在 Windows 凭据管理器中添加名为 `ZZZ-Ellen-DesktopPet/DeepSeek` 的普通凭据。
-- **Codex**：将 `"provider"` 设为 `"codex"` 并使用本机已登录的 Codex CLI。
-- **扩展后端**：在 [`tools/chat_backends.py`](tools/chat_backends.py) 实现 `ChatBackend` 并注册到 `BACKENDS` 即可接入其他模型服务。
+Ellen 进程内启动仅监听 `127.0.0.1` 随机端口的本地服务（令牌写入便携配置目录与 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen\runtime.json`），并通过 [`tools/ellen_mcp.py`](tools/ellen_mcp.py) 向支持的 Agent 暴露 `ellen_set_pose`、`ellen_set_outfit`、`ellen_speak`、`ellen_memory_save`、`ellen_memory_forget` 五个 MCP 工具。
 
 ### 语音朗读（TTS）
 
-[`tools/tts_server.py`](tools/tts_server.py) 支持两种后端：
-
-1. **Windows OneCore（开箱回退）**：无需额外权重，直接调用系统中文语音合成。
-2. **GPT-SoVITS（可选，支持 5 种情绪路由）**：在用户配置目录的 `CodexChat/tts.json` 中配置 `pythonExecutable`、`gptSovitsRoot`、`gptSovitsConfig`、`emotionRefsPath`（或设置环境变量 `ELLEN_GPT_SOVITS_ROOT`、`ELLEN_GPT_SOVITS_CONFIG`、`ELLEN_EMOTION_REFS_JSON`），也可通过 `gptSovitsUrl` 连接外部 `api_v2.py`。
+语音回复使用 [`tools/tts_server.py`](tools/tts_server.py) 加载微调好的 Ellen GPT-SoVITS 模型，按句流式合成并支持 5 档情绪路由（`calm` / `lazy` / `happy` / `tsundere` / `serious`）。在 `chat/config.json` 中配置 `pythonExecutable`（也会自动查找名为 `zzz-ellen-desktopPet` 的 conda 环境），在 `chat/tts.json` 中配置 `gptSovitsRoot`、`gptSovitsConfig`、`emotionRefsPath`。也可以通过 `gptSovitsUrl` 连接已加载 Ellen 权重的 `api_v2.py`。
 
 ### 麦克风输入（STT）
 
-按全局录音快捷键（默认 `Ctrl+Alt+V`）或点击面板「语音」开始/结束录音，支持后台自动发送、打开面板自动发送、转写后确认发送三种模式。
+按全局语音快捷键（默认 `Ctrl+Alt+V`，可在设置中修改或删除绑定）或点击胶囊体内的麦克风图标开始语音聊天。本地自适应噪声门限 VAD 检测停顿后自动转写；开启「语音短口令直通」时，「坐下」「站起来」「换校服」「换女仆装」「恢复自动」等精确短口令将毫秒级直接执行而不消耗 Agent token。
 
 本地转写使用 [`tools/stt_server.py`](tools/stt_server.py) 与 `faster-whisper`：
 
@@ -144,7 +129,7 @@ cmake --install build --config Release --prefix out/runtime
 python -m pip install -r tools/requirements-stt.txt
 ```
 
-可在用户配置目录的 `CodexChat/stt.json` 中配置 `pythonExecutable`、`model`（默认 `small`）、`downloadRoot` 及麦克风名称。
+可在用户配置目录的 `chat/stt.json` 中配置 `model`（默认 `small`）、`downloadRoot` 及麦克风名称（默认复用 `chat/config.json` 的统一 Python 环境）。
 
 ## 离屏渲染与自动化验证
 
@@ -158,6 +143,7 @@ python -m pip install -r tools/requirements-stt.txt
 .\build\Release\zzz-ellen-desktop-pet.exe --window-smoke
 .\build\Release\zzz-ellen-desktop-pet.exe --seat-smoke
 .\build\Release\zzz-ellen-desktop-pet.exe --voice-smoke --outfit maid --pose standing
+.\build\Release\zzz-ellen-desktop-pet.exe --agent-smoke
 ```
 
 ## 辅助工具

@@ -18,7 +18,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 namespace zzz {
 namespace {
 constexpr wchar_t panelClass[] = L"ZZZDesktopPetPanel";
-constexpr ImVec4 ink{.067f, .079f, .114f, 1};
+constexpr ImVec4 ink{.055f, .066f, .098f, 1};
 
 RECT avatarBounds(HWND window)
 {
@@ -89,12 +89,14 @@ struct CurrentContext {
 
 bool primaryButton(const char* label, float width)
 {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.14f, .08f, .12f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.94f, .60f, .70f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, .73f, .81f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.84f, .49f, .62f, 1));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, .97f, .98f, 1.f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.88f, .27f, .44f, 1.f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.95f, .35f, .52f, 1.f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.76f, .20f, .37f, 1.f));
     const bool pressed = ImGui::Button(label, {width, 0});
     ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar();
     return pressed;
 }
 
@@ -116,6 +118,9 @@ void UiWindow::destroy()
     }
     rendererReady_ = win32Ready_ = false;
     if (window_) DestroyWindow(window_);
+    compVisual_.Reset();
+    compTarget_.Reset();
+    compDevice_.Reset();
     target_.Reset();
     swapChain_.Reset();
     deviceContext_.Reset();
@@ -146,37 +151,51 @@ void UiWindow::createOverlay(HWND owner, SIZE size)
     minimum_ = size;
     const auto dpi = GetDpiForWindow(owner);
     scale_ = dpi ? dpi / 96.f : 1;
-    const LONG pxW = std::max<LONG>(160, LONG(std::lround(size.cx * scale_)));
-    const LONG pxH = std::max<LONG>(48, LONG(std::lround(size.cy * scale_)));
-    if (!CreateWindowExW(WS_EX_TOOLWINDOW, panelClass, L"", WS_POPUP,
+    const LONG pxW = std::max<LONG>(64, LONG(std::lround(size.cx * scale_)));
+    const LONG pxH = std::max<LONG>(34, LONG(std::lround(size.cy * scale_)));
+    if (!CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, panelClass, L"", WS_POPUP,
             0, 0, pxW, pxH, owner, nullptr, klass.hInstance, this))
         throw std::runtime_error("Could not open the ImGui overlay window");
 
     try {
-        const BOOL systemDark = TRUE;
-        const DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
-        const COLORREF border = RGB(74, 86, 118);
-        DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &systemDark, sizeof(systemDark));
-        DwmSetWindowAttribute(window_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
-        DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
-
-        DXGI_SWAP_CHAIN_DESC swap{};
-        swap.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        swap.SampleDesc.Count = 1;
-        swap.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        swap.BufferCount = 2;
-        swap.OutputWindow = window_;
-        swap.Windowed = TRUE;
-        swap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         auto createDevice = [&](D3D_DRIVER_TYPE driver) {
-            return D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &swap,
-                swapChain_.ReleaseAndGetAddressOf(), device_.ReleaseAndGetAddressOf(), nullptr, deviceContext_.ReleaseAndGetAddressOf());
+            return D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                nullptr, 0, D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
+                deviceContext_.ReleaseAndGetAddressOf());
         };
         if (FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE)) && FAILED(createDevice(D3D_DRIVER_TYPE_WARP)))
-            throw std::runtime_error("Could not initialize the ImGui overlay renderer");
-        Microsoft::WRL::ComPtr<IDXGIFactory> factory;
-        if (SUCCEEDED(swapChain_->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))))
-            factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
+            throw std::runtime_error("Could not initialize the ImGui overlay D3D11 device");
+
+        Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+        Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
+        if (FAILED(device_.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
+            FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
+            throw std::runtime_error("Could not acquire DXGI factory for overlay");
+
+        DXGI_SWAP_CHAIN_DESC1 swapDesc{};
+        swapDesc.Width = UINT(pxW);
+        swapDesc.Height = UINT(pxH);
+        swapDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        swapDesc.SampleDesc.Count = 1;
+        swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        swapDesc.BufferCount = 2;
+        swapDesc.Scaling = DXGI_SCALING_STRETCH;
+        swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        swapDesc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        Microsoft::WRL::ComPtr<IDXGISwapChain1> compSwap;
+        if (FAILED(factory->CreateSwapChainForComposition(dxgiDevice.Get(), &swapDesc, nullptr, &compSwap)))
+            throw std::runtime_error("Could not create DirectComposition swap chain for overlay");
+        swapChain_ = compSwap;
+        factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
+
+        if (FAILED(DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&compDevice_))) ||
+            FAILED(compDevice_->CreateTargetForHwnd(window_, TRUE, &compTarget_)) ||
+            FAILED(compDevice_->CreateVisual(&compVisual_)) ||
+            FAILED(compVisual_->SetContent(swapChain_.Get())) ||
+            FAILED(compTarget_->SetRoot(compVisual_.Get())) ||
+            FAILED(compDevice_->Commit()))
+            throw std::runtime_error("Could not attach DirectComposition visual to overlay");
 
         IMGUI_CHECKVERSION();
         const CurrentContext current(ImGui::GetCurrentContext());
@@ -279,32 +298,41 @@ void UiWindow::applyDpi()
     auto& s = ImGui::GetStyle();
     s = ImGuiStyle();
     ImGui::StyleColorsDark();
-    s.WindowPadding = overlay_ ? ImVec2{10, 8} : ImVec2{16, 14};
-    s.FramePadding = overlay_ ? ImVec2{8, 5} : ImVec2{10, 6};
-    s.ItemSpacing = overlay_ ? ImVec2{6, 5} : ImVec2{8, 7};
+    s.WindowPadding = overlay_ ? ImVec2{0, 0} : ImVec2{16, 14};
+    s.FramePadding = overlay_ ? ImVec2{6, 5} : ImVec2{10, 6};
+    s.ItemSpacing = overlay_ ? ImVec2{4, 4} : ImVec2{8, 7};
     s.ItemInnerSpacing = {7, 5};
-    s.FrameRounding = 7;
-    s.ChildRounding = 10;
-    s.PopupRounding = 8;
-    s.ScrollbarRounding = 6;
-    s.ScrollbarSize = 11;
-    s.Colors[ImGuiCol_Text] = {.94f, .95f, .98f, 1};
-    s.Colors[ImGuiCol_TextDisabled] = {.62f, .67f, .76f, 1};
+    s.FrameRounding = 9;
+    s.ChildRounding = 11;
+    s.PopupRounding = 10;
+    s.TabRounding = 8;
+    s.GrabRounding = 7;
+    s.ScrollbarRounding = 7;
+    s.ScrollbarSize = 10;
+    s.FrameBorderSize = 0.f;
+    s.Colors[ImGuiCol_Text] = {.95f, .96f, .99f, 1};
+    s.Colors[ImGuiCol_TextDisabled] = {.58f, .63f, .74f, 1};
     s.Colors[ImGuiCol_WindowBg] = ink;
-    s.Colors[ImGuiCol_ChildBg] = {.09f, .11f, .16f, 1};
-    s.Colors[ImGuiCol_PopupBg] = {.12f, .15f, .22f, 1};
-    s.Colors[ImGuiCol_Border] = {.23f, .28f, .38f, 1};
-    s.Colors[ImGuiCol_FrameBg] = {.15f, .19f, .27f, 1};
-    s.Colors[ImGuiCol_FrameBgHovered] = {.22f, .27f, .37f, 1};
-    s.Colors[ImGuiCol_FrameBgActive] = {.27f, .32f, .43f, 1};
-    s.Colors[ImGuiCol_Button] = {.16f, .20f, .28f, 1};
-    s.Colors[ImGuiCol_ButtonHovered] = {.25f, .30f, .40f, 1};
-    s.Colors[ImGuiCol_ButtonActive] = {.32f, .36f, .47f, 1};
-    s.Colors[ImGuiCol_Header] = {.22f, .27f, .37f, 1};
-    s.Colors[ImGuiCol_HeaderHovered] = {.28f, .33f, .45f, 1};
-    s.Colors[ImGuiCol_HeaderActive] = {.34f, .39f, .50f, 1};
-    s.Colors[ImGuiCol_CheckMark] = {.98f, .65f, .75f, 1};
-    s.Colors[ImGuiCol_NavCursor] = {.98f, .65f, .75f, 1};
+    s.Colors[ImGuiCol_ChildBg] = {.078f, .094f, .137f, 1};
+    s.Colors[ImGuiCol_PopupBg] = {.10f, .12f, .18f, 1};
+    s.Colors[ImGuiCol_Border] = {.20f, .24f, .34f, .85f};
+    s.Colors[ImGuiCol_FrameBg] = {.11f, .135f, .195f, 1};
+    s.Colors[ImGuiCol_FrameBgHovered] = {.155f, .185f, .265f, 1};
+    s.Colors[ImGuiCol_FrameBgActive] = {.195f, .23f, .32f, 1};
+    s.Colors[ImGuiCol_Button] = {.14f, .17f, .245f, 1};
+    s.Colors[ImGuiCol_ButtonHovered] = {.20f, .245f, .345f, 1};
+    s.Colors[ImGuiCol_ButtonActive] = {.26f, .31f, .42f, 1};
+    s.Colors[ImGuiCol_Header] = {.19f, .23f, .325f, 1};
+    s.Colors[ImGuiCol_HeaderHovered] = {.25f, .30f, .41f, 1};
+    s.Colors[ImGuiCol_HeaderActive] = {.31f, .36f, .48f, 1};
+    s.Colors[ImGuiCol_Tab] = {.11f, .135f, .195f, 1};
+    s.Colors[ImGuiCol_TabHovered] = {.88f, .27f, .44f, .72f};
+    s.Colors[ImGuiCol_TabSelected] = {.88f, .27f, .44f, .92f};
+    s.Colors[ImGuiCol_TabSelectedOverline] = {.99f, .52f, .65f, 1};
+    s.Colors[ImGuiCol_SliderGrab] = {.91f, .33f, .49f, 1};
+    s.Colors[ImGuiCol_SliderGrabActive] = {.99f, .45f, .60f, 1};
+    s.Colors[ImGuiCol_CheckMark] = {.97f, .42f, .58f, 1};
+    s.Colors[ImGuiCol_NavCursor] = {.97f, .42f, .58f, 1};
     s.ScaleAllSizes(scale_);
     s.FontScaleDpi = scale_;
 }
@@ -335,8 +363,40 @@ void UiWindow::placeOverlay(POINT position, SIZE size, bool topmost)
     if (EqualRect(&next, &lastOverlayRect_) && topmost == lastOverlayTopmost_) return;
     lastOverlayRect_ = next;
     lastOverlayTopmost_ = topmost;
+    const bool isTopmost = (GetWindowLongPtrW(window_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    // Reordering an owned overlay can also raise the avatar over its native popup menu.
+    const UINT flags = SWP_NOACTIVATE | (topmost == isTopmost ? SWP_NOZORDER : 0);
     SetWindowPos(window_, topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
-        position.x, position.y, size.cx, size.cy, SWP_NOACTIVATE);
+        position.x, position.y, size.cx, size.cy, flags);
+}
+
+void UiWindow::placeBelowOwner(SIZE size, bool topmost, std::uint64_t layoutKey, bool freezeAnchor)
+{
+    const auto owner = GetWindow(window_, GW_OWNER);
+    RECT ownerRect{};
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!owner || !GetWindowRect(owner, &ownerRect) ||
+        !GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor))
+        return;
+    if (!freezeAnchor && (!dockAnchor_ || dockAnchor_->layoutKey != layoutKey)) {
+        RECT region{};
+        if (GetWindowRgnBox(owner, &region) >= SIMPLEREGION) {
+            dockAnchor_ = DockAnchor{(region.left + region.right) / 2, region.bottom, layoutKey};
+        } else if (!dockAnchor_) {
+            dockAnchor_ = DockAnchor{(ownerRect.right - ownerRect.left) / 2,
+                ownerRect.bottom - ownerRect.top, layoutKey};
+        }
+    }
+    const LONG anchorX = dockAnchor_ ? (ownerRect.left + dockAnchor_->centerX)
+                                     : ((ownerRect.left + ownerRect.right) / 2);
+    const LONG anchorY = dockAnchor_ ? (ownerRect.top + dockAnchor_->bottomY)
+                                     : ownerRect.bottom;
+    const auto& work = monitor.rcWork;
+    const auto width = std::min(LONG(std::lround(size.cx * scale_)), work.right - work.left);
+    const auto height = std::min(LONG(std::lround(size.cy * scale_)), work.bottom - work.top);
+    const auto x = std::clamp(anchorX - width / 2, work.left, work.right - width);
+    const auto y = std::clamp(anchorY + LONG(std::lround(1 * scale_)), work.top, work.bottom - height);
+    placeOverlay({x, y}, {width, height}, topmost);
 }
 
 void UiWindow::showOverlay(bool activate) const
@@ -370,6 +430,7 @@ void UiWindow::hide()
 bool UiWindow::visible() const { return window_ && IsWindowVisible(window_) && !IsIconic(window_); }
 bool UiWindow::takeCloseRequest() { return std::exchange(closeRequested_, false); }
 bool UiWindow::takeUserResize() { return std::exchange(userResized_, false); }
+bool UiWindow::takeDeactivated() { return std::exchange(deactivated_, false); }
 
 std::optional<RECT> UiWindow::destination() const
 {
@@ -439,16 +500,19 @@ void UiWindow::draw(const std::function<void()>& content, std::optional<RECT> ot
     ImGui::NewFrame();
     ImGui::SetNextWindowPos({0, 0});
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-    ImGui::Begin("##panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    const ImGuiWindowFlags winFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+        (overlay_ ? ImGuiWindowFlags_NoBackground : 0);
+    ImGui::Begin("##panel", nullptr, winFlags);
     content();
     ImGui::End();
     ImGui::Render();
     deviceContext_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
-    const float clear[] = {ink.x, ink.y, ink.z, ink.w};
+    const float clear[] = {overlay_ ? 0.f : ink.x, overlay_ ? 0.f : ink.y, overlay_ ? 0.f : ink.z, overlay_ ? 0.f : ink.w};
     deviceContext_->ClearRenderTargetView(target_.Get(), clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     if (FAILED(swapChain_->Present(0, 0))) throw std::runtime_error("Could not present the ImGui panel");
+    if (compDevice_) compDevice_->Commit();
 }
 
 LRESULT CALLBACK UiWindow::procedure(HWND window, UINT message, WPARAM value, LPARAM data)
@@ -464,6 +528,9 @@ LRESULT CALLBACK UiWindow::procedure(HWND window, UINT message, WPARAM value, LP
     const CurrentContext current(panel->context_);
     if (panel->win32Ready_ && ImGui_ImplWin32_WndProcHandler(window, message, value, data)) return 1;
     switch (message) {
+    case WM_ACTIVATE:
+        if (panel->overlay_ && LOWORD(value) == WA_INACTIVE) panel->deactivated_ = true;
+        break;
     case WM_CLOSE:
         panel->closeRequested_ = true;
         panel->hide();

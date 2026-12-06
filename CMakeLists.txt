@@ -24,7 +24,9 @@ add_executable(zzz-ellen-desktop-pet
     src/profile.cpp
     src/voice.cpp
     src/chat_process.cpp
-    src/chat_panel.cpp
+    src/local_server.cpp
+    src/voice_loop.cpp
+    src/agent_panel.cpp
     src/microphone.cpp
     src/ui_window.cpp
     src/app.rc)
@@ -35,7 +37,7 @@ target_compile_definitions(zzz-ellen-desktop-pet PRIVATE NOMINMAX WIN32_LEAN_AND
 target_compile_options(zzz-ellen-desktop-pet PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 target_include_directories(zzz-ellen-desktop-pet SYSTEM PRIVATE "${ellen_tinygltf_SOURCE_DIR}")
 target_link_libraries(zzz-ellen-desktop-pet PRIVATE
-    slang-rhi slang::slang ellen_imgui d3d11 d3d12 dxgi dcomp user32 gdi32 gdiplus dwmapi shell32 comdlg32 ole32 uuid xaudio2 crypt32)
+    slang-rhi slang::slang ellen_imgui d3d11 d3d12 dxgi dcomp user32 gdi32 gdiplus dwmapi shell32 comdlg32 ole32 uuid xaudio2 crypt32 ws2_32)
 add_custom_command(TARGET zzz-ellen-desktop-pet POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ELLEN_SLANG_RUNTIME}" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>"
     COMMAND_EXPAND_LISTS VERBATIM
@@ -44,8 +46,9 @@ add_custom_target(ellen_runtime_files
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ellen.slang" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/ellen.slang"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/shaders/InternalLut_Char_1024x32.png" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/InternalLut_Char_1024x32.png"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/chat_bridge.py" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/chat_bridge.py"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/chat_backends.py" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/chat_backends.py"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/agent_bridge.py" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/agent_bridge.py"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/ellen_mcp.py" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/ellen_mcp.py"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/agent_adapters" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/agent_adapters"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/tts_server.py" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/tts_server.py"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/stt_server.py" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/stt_server.py"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/knowledge" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/knowledge"
@@ -58,7 +61,8 @@ set(ellen_assets "${ELLEN_ASSET_SOURCE}/ellen")
 
 install(TARGETS zzz-ellen-desktop-pet RUNTIME DESTINATION .)
 install(FILES ${ELLEN_SLANG_RUNTIME} shaders/ellen.slang shaders/InternalLut_Char_1024x32.png
-    tools/chat_bridge.py tools/chat_backends.py tools/tts_server.py tools/stt_server.py DESTINATION .)
+    tools/agent_bridge.py tools/ellen_mcp.py tools/tts_server.py tools/stt_server.py DESTINATION .)
+install(DIRECTORY tools/agent_adapters DESTINATION .)
 install(DIRECTORY knowledge DESTINATION .)
 install(FILES "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>/WinPixEventRuntime.dll" DESTINATION . OPTIONAL)
 install(DIRECTORY "${ellen_assets}/models" DESTINATION assets/ellen OPTIONAL

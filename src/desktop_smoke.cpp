@@ -1,3 +1,5 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include "desktop_internal.h"
 
 #include <dwmapi.h>
@@ -8,6 +10,7 @@
 #include <cstdio>
 #include <fstream>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -409,12 +412,9 @@ void checkPanelFollow(DesktopPlayback& playback)
     MONITORINFO monitor{sizeof(monitor)};
     GetMonitorInfoW(MonitorFromWindow(playback.avatar, MONITOR_DEFAULTTONEAREST), &monitor);
     const auto offset = before.left - monitor.rcWork.left > monitor.rcWork.right - before.right ? -80 : 80;
-    const auto chatBefore = playback.chat ? playback.chat->destination() : std::nullopt;
-
     const auto moveAvatar = [&](int dx) {
         SetWindowPos(playback.avatar, nullptr, avatar.left + dx, avatar.top, 0, 0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        if (playback.chat) playback.chat->tick(playback.outfit);
         playback.drawSettings();
     };
     moveAvatar(offset);
@@ -423,12 +423,6 @@ void checkPanelFollow(DesktopPlayback& playback)
     const auto goal = playback.settingsUi.destination();
     if (!goal || EqualRect(&*goal, &before) || !EqualRect(&start, &before))
         throw std::runtime_error("The settings panel did not schedule a follow animation");
-    if (chatBefore) {
-        const auto chatGoal = playback.chat->destination();
-        RECT overlap{};
-        if (!chatGoal || EqualRect(&*chatGoal, &*chatBefore) || IntersectRect(&overlap, &*goal, &*chatGoal))
-            throw std::runtime_error("The two panels did not choose separate follow destinations");
-    }
     Sleep(180);
     playback.drawSettings();
     RECT arrived{};
@@ -436,14 +430,41 @@ void checkPanelFollow(DesktopPlayback& playback)
     if (!EqualRect(&arrived, &*goal))
         throw std::runtime_error("The settings panel did not reach its follow destination");
     moveAvatar(0);
-    std::puts(chatBefore ? "Desktop controls: verified separate follow destinations for chat and settings" :
-        "Desktop controls: verified the settings panel's animated follow destination");
+    std::puts("Desktop controls: verified the settings panel's animated follow destination");
 }
 
 void checkMenus(DesktopPlayback& playback)
 {
     constexpr UINT_PTR popupProbe = 20;
     constexpr int changedFrameRate = 20;
+    bool menuAbovePet = false;
+    SetPropW(playback.controls, L"EllenMenuProbe", &menuAbovePet);
+    if (!SetTimer(playback.controls, popupProbe, 200, [](HWND owner, UINT, UINT_PTR id, DWORD) {
+            KillTimer(owner, id);
+            const auto* state = reinterpret_cast<DesktopPlayback*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
+            const auto result = static_cast<bool*>(GetPropW(owner, L"EllenMenuProbe"));
+            const auto isAbove = [](HWND popup, HWND window) {
+                for (auto below = GetWindow(popup, GW_HWNDNEXT); below; below = GetWindow(below, GW_HWNDNEXT)) {
+                    if (below == window) return true;
+                }
+                return false;
+            };
+            for (HWND popup = nullptr; (popup = FindWindowExW(nullptr, popup, L"#32768", nullptr));) {
+                if (GetWindowThreadProcessId(popup, nullptr) == GetCurrentThreadId() && IsWindowVisible(popup)) {
+                    *result = isAbove(popup, state->avatar) && isAbove(popup, state->agent.controlsWindow());
+                    break;
+                }
+            }
+            if (state->menuOpen) EndMenu();
+        })) throw std::runtime_error("Could not set the right-click menu stacking probe");
+    const auto point = avatarHitPoint(playback.avatar);
+    SendMessageW(playback.avatar, WM_NCRBUTTONUP, HTCAPTION, MAKELPARAM(point.x, point.y));
+    const bool timerStillArmed = KillTimer(playback.controls, popupProbe) != FALSE;
+    RemovePropW(playback.controls, L"EllenMenuProbe");
+    if (timerStillArmed || !menuAbovePet)
+        throw std::runtime_error("The right-click menu was not above the animated avatar and its controls");
+    std::puts("Desktop controls: verified right-click menu above the animated avatar and dock");
+
     if (!SetTimer(playback.controls, popupProbe, 50, [](HWND owner, UINT, UINT_PTR id, DWORD) {
             KillTimer(owner, id);
             const auto* state = reinterpret_cast<DesktopPlayback*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
@@ -467,22 +488,62 @@ void checkMenus(DesktopPlayback& playback)
     playback.settingsDraft.menu = {VK_F9, MOD_CONTROL | MOD_SHIFT};
     playback.settingsDraft.voice = {'B', MOD_ALT};
     playback.settingsDraft.frameRateLimit = changedFrameRate;
+    playback.settingsDraft.workspacePersonaMode = "full";
+    playback.settingsDraft.fastVoiceCommands = false;
     playback.applySettings();
     playback.move(playback.avatar, playback.elapsed());
-    if (!playback.hotkeyRegistered || playback.voiceHotkeyRegistered != playback.voiceInputActive() ||
+    if (!playback.hotkeyRegistered || !playback.voiceHotkeyRegistered ||
         playback.settings.avatarScale != draftScale ||
         playback.projectionSize != playback.projectionForScale(draftScale) ||
         clientSize(playback.avatar) != avatarClientSize ||
         playback.settings.menu != Hotkey{VK_F9, MOD_CONTROL | MOD_SHIFT} || playback.settings.voice != Hotkey{'B', MOD_ALT} ||
-        playback.settings.frameRateLimit != changedFrameRate)
-        throw std::runtime_error("The settings dialog did not apply the scale, hotkeys, and frame rate");
-    std::puts("Desktop controls: verified the global menu, avatar scale, hotkey rebinding, and frame rate setting");
+        playback.settings.frameRateLimit != changedFrameRate ||
+        playback.settings.workspacePersonaMode != "full" ||
+        playback.settings.fastVoiceCommands != false)
+        throw std::runtime_error("The settings dialog did not apply the scale, hotkeys, agent settings, and frame rate");
+    std::puts("Desktop controls: verified the global menu, avatar scale, hotkey rebinding, agent settings, and frame rate setting");
 }
 
 void checkControls(HWND window, DesktopPlayback& playback)
 {
     if (!playback.trayReady) throw std::runtime_error("The Windows notification area did not accept the tray icon");
     const auto command = [&](UINT action) { SendMessageW(window, WM_COMMAND, action, 0); };
+    playback.move(window, playback.elapsed());
+    const auto dock = playback.agent.controlsWindow();
+    if (!dock || !IsWindowVisible(dock))
+        throw std::runtime_error("Could not show the desktop Agent controls");
+    const auto compact = clientSize(dock);
+    const auto clickDockButton = [&](int column) {
+        const POINT local{compact.width * (2 * column + 1) / 4, compact.height / 2};
+        auto screen = local;
+        ClientToScreen(dock, &screen);
+        POINT previous{};
+        GetCursorPos(&previous);
+        SetCursorPos(screen.x, screen.y);
+        const auto position = MAKELPARAM(local.x, local.y);
+        SendMessageW(dock, WM_MOUSEMOVE, 0, position);
+        playback.agent.tick();
+        SendMessageW(dock, WM_LBUTTONDOWN, MK_LBUTTON, position);
+        playback.agent.tick();
+        SendMessageW(dock, WM_LBUTTONUP, 0, position);
+        playback.move(window, playback.elapsed());
+        playback.agent.tick();
+        SetCursorPos(previous.x, previous.y);
+    };
+    clickDockButton(0);
+    if (clientSize(dock).width <= compact.width || playback.settingsDialog)
+        throw std::runtime_error("The Chat button did not expand the minimal text pill");
+    SendMessageW(dock, WM_KEYDOWN, VK_ESCAPE, 0);
+    playback.move(window, playback.elapsed());
+    playback.agent.tick();
+    SendMessageW(dock, WM_KEYUP, VK_ESCAPE, 0);
+    playback.move(window, playback.elapsed());
+    if (clientSize(dock) != compact) throw std::runtime_error("Pressing Esc did not collapse the text pill");
+    clickDockButton(1);
+    if (!playback.settingsDialog) throw std::runtime_error("Could not open Settings/Activity from the Gear button");
+    clickDockButton(1);
+    if (playback.settingsDialog) throw std::runtime_error("Could not close Settings/Activity from the Gear button");
+    std::puts("Desktop controls: verified minimal full-pill dock (Chat pill + integrated Settings/Activity)");
     const bool originalTopmost = playback.settings.topmost;
     command(toggleTopmost);
     if (bool(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) == originalTopmost)
@@ -543,9 +604,10 @@ void checkControls(HWND window, DesktopPlayback& playback)
     wheelPoint = avatarHitPoint(window);
 
     const auto foreground = GetForegroundWindow();
+    const bool petFocused = foreground && GetAncestor(foreground, GA_ROOTOWNER) == window;
     playback.select(toggleClickThrough, true);
     if (!playback.settings.clickThrough || playback.hotkeyRegistered || playback.voiceHotkeyRegistered ||
-        (foreground != window && GetForegroundWindow() != foreground))
+        IsWindowVisible(dock) || (!petFocused && GetForegroundWindow() != foreground))
         throw std::runtime_error("Mouse lock did not suppress activation and global menu input");
     if (!loadDesktopSettings(playback.character, playback.profile).clickThrough)
         throw std::runtime_error("Mouse lock was not persisted");
@@ -558,7 +620,7 @@ void checkControls(HWND window, DesktopPlayback& playback)
         throw std::runtime_error("An avatar command bypassed mouse lock");
     checkAnimationTimer(playback);
     playback.select(toggleClickThrough, true);
-    if (playback.settings.clickThrough || !IsWindowVisible(window))
+    if (playback.settings.clickThrough || !IsWindowVisible(window) || !IsWindowVisible(dock))
         throw std::runtime_error("The tray could not restore interaction");
     checkDesktop(playback);
     const auto checkWheelLimit = [&](int step, float scale) {
@@ -585,7 +647,9 @@ void checkControls(HWND window, DesktopPlayback& playback)
     if (persisted.avatarScale != playback.settings.avatarScale ||
         persisted.menu != playback.settings.menu ||
         persisted.voice != playback.settings.voice || persisted.topmost != originalTopmost || persisted.clickThrough ||
-        persisted.outfit != playback.settings.outfit || persisted.frameRateLimit != playback.settings.frameRateLimit)
+        persisted.outfit != playback.settings.outfit || persisted.frameRateLimit != playback.settings.frameRateLimit ||
+        persisted.workspacePersonaMode != playback.settings.workspacePersonaMode ||
+        persisted.fastVoiceCommands != playback.settings.fastVoiceCommands)
         throw std::runtime_error("Desktop settings did not survive loading the native profile again");
     std::puts("Desktop controls: verified window, shortcut, and frame rate settings round trip");
 }
@@ -865,5 +929,166 @@ void checkUnifiedSeat(HWND window, DesktopPlayback& playback)
     checkPoseScale(playback);
     checkAnimationTimer(playback);
     std::puts("Unified transparent stand/sit smoke: verified both outfits, chair hide/show, lollipop, mid-transition reversal, ortho/perspective, and hit region");
+}
+
+namespace {
+struct HttpResult {
+    int status = 0;
+    Json body;
+};
+
+HttpResult localHttp(std::uint16_t port, std::string_view method, std::string_view path,
+    std::string_view token = {}, const std::string& body = {})
+{
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) throw std::runtime_error("Failed to create smoke test HTTP socket");
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(port);
+    if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+        closesocket(s);
+        throw std::runtime_error("Failed to connect to LocalServer on 127.0.0.1");
+    }
+    std::ostringstream req;
+    req << method << ' ' << path << " HTTP/1.1\r\n"
+        << "Host: 127.0.0.1:" << port << "\r\n";
+    if (!token.empty()) req << "Authorization: Bearer " << token << "\r\n";
+    if (!body.empty()) {
+        req << "Content-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\n";
+    }
+    req << "Connection: close\r\n\r\n" << body;
+    const std::string rawReq = req.str();
+    send(s, rawReq.data(), int(rawReq.size()), 0);
+
+    std::string resp;
+    char buf[4096];
+    int n = 0;
+    while ((n = recv(s, buf, sizeof(buf), 0)) > 0) resp.append(buf, std::size_t(n));
+    closesocket(s);
+
+    const auto hdrEnd = resp.find("\r\n\r\n");
+    if (hdrEnd == std::string::npos) throw std::runtime_error("Malformed HTTP response from LocalServer");
+    const auto sp1 = resp.find(' ');
+    const int status = std::stoi(resp.substr(sp1 + 1, 3));
+    const auto parsed = Json::parse(resp.substr(hdrEnd + 4), nullptr, false);
+    return {status, parsed};
+}
+} // namespace
+
+void checkAgent(HWND window, DesktopPlayback& playback)
+{
+    if (!playback.localServer.running())
+        throw std::runtime_error("LocalServer failed to start on loopback");
+    const auto port = playback.localServer.port();
+    const auto& token = playback.localServer.token();
+
+    // 1. Health check (unauthenticated)
+    const auto health = localHttp(port, "GET", "/v1/health");
+    if (health.status != 200 || !health.body.value("ok", false) ||
+        health.body.value("pid", std::uint32_t{0}) != std::uint32_t(GetCurrentProcessId()))
+        throw std::runtime_error("LocalServer /v1/health check failed");
+
+    // 2. Auth enforcement + 413 payload limit
+    const auto unauth = localHttp(port, "POST", "/v1/control", "", R"({"pose":"seated"})");
+    if (unauth.status != 401)
+        throw std::runtime_error("LocalServer did not reject unauthenticated /v1/control");
+    {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+            const std::string bigHdr = "POST /v1/control HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " +
+                token + "\r\nContent-Length: 2097152\r\nConnection: close\r\n\r\n";
+            send(s, bigHdr.data(), int(bigHdr.size()), 0);
+            char buf[512]{};
+            const int n = recv(s, buf, sizeof(buf) - 1, 0);
+            closesocket(s);
+            if (n <= 0 || std::string_view(buf, std::size_t(n)).find("413") == std::string_view::npos)
+                throw std::runtime_error("LocalServer did not return 413 for >1MB Content-Length");
+        } else {
+            closesocket(s);
+            throw std::runtime_error("Failed to connect for 413 check");
+        }
+    }
+
+    // 3. v1 memory migration + GET / POST / DELETE /v1/memory
+    {
+        const auto memPath = playback.profile.native / "chat" / "memory.json";
+        std::filesystem::create_directories(memPath.parent_path());
+        std::ofstream out(memPath, std::ios::binary | std::ios::trunc);
+        out << R"({"items":["饮品偏好：无糖冰美式","不要太吵"]})";
+    }
+    const auto memV1 = localHttp(port, "GET", "/v1/memory", token);
+    if (memV1.status != 200 || memV1.body.value("version", 0) != 2 ||
+        !memV1.body["items"].is_array() || memV1.body["items"].size() != 2)
+        throw std::runtime_error("LocalServer did not auto-migrate v1 memory.json to v2");
+
+    const auto memSave = localHttp(port, "POST", "/v1/memory", token,
+        R"({"key":"称呼","value":"绳匠","category":"profile","source":"smoke"})");
+    if (memSave.status != 200 || !memSave.body.value("ok", false))
+        throw std::runtime_error("LocalServer POST /v1/memory failed");
+
+    const auto memAfterSave = playback.localServer.listMemory();
+    if (memAfterSave.size() != 3)
+        throw std::runtime_error("LocalServer C++ listMemory did not match HTTP POST");
+
+    const auto memDel = localHttp(port, "DELETE", "/v1/memory", token, R"({"key":"称呼"})");
+    if (memDel.status != 200 || !memDel.body.value("removed", false) ||
+        playback.localServer.listMemory().size() != 2)
+        throw std::runtime_error("LocalServer DELETE /v1/memory failed");
+
+    // 4. POST /v1/control -> pose + outfit + bubble
+    const auto ctrl = localHttp(port, "POST", "/v1/control", token,
+        R"({"pose":"seated","outfit":"maid","bubble":"测试气泡已收到"})");
+    if (ctrl.status != 200) throw std::runtime_error("LocalServer POST /v1/control failed");
+    playback.move(window, playback.elapsed());
+    if (!playback.requestedSeated || playback.character.outfit(playback.outfit).id != "maid" ||
+        playback.agent.bubbleText().empty())
+        throw std::runtime_error("LocalServer /v1/control did not drive pose, outfit, and bubble");
+
+    // 5. POST /v1/events + deduplication + dead PID expiry + session persistence
+    const auto myPid = std::uint32_t(GetCurrentProcessId());
+    const auto ev1 = localHttp(port, "POST", "/v1/events", token,
+        Json{{"agent", "test-agent"}, {"externalId", "ext-1"}, {"title", "测试外部任务"},
+             {"state", "running"}, {"openUrl", "example://ext-1"}, {"pid", myPid}, {"ttlMs", 600000}}.dump());
+    if (ev1.status != 200) throw std::runtime_error("LocalServer POST /v1/events failed");
+    playback.agent.tick();
+    if (playback.agent.state() != AgentState::running || playback.agent.sessionCount() != 1)
+        throw std::runtime_error("Observed event did not update AgentPanel state");
+
+    // Duplicate (agent, externalId) updates in place -> still 1 session, marks completed + unread
+    const auto ev1Done = localHttp(port, "POST", "/v1/events", token,
+        Json{{"agent", "test-agent"}, {"externalId", "ext-1"}, {"state", "completed"}, {"pid", myPid}}.dump());
+    if (ev1Done.status != 200) throw std::runtime_error("LocalServer POST /v1/events update failed");
+    playback.agent.tick();
+    if (playback.agent.sessionCount() != 1 || !playback.agent.hasUnread())
+        throw std::runtime_error("Duplicate observed event did not deduplicate or mark unread");
+
+    // Dead PID observed session should be ignored / expired
+    const auto evDead = localHttp(port, "POST", "/v1/events", token,
+        Json{{"agent", "test-agent"}, {"externalId", "ext-dead"}, {"state", "running"}, {"pid", 99999999u}}.dump());
+    if (evDead.status != 200) throw std::runtime_error("LocalServer POST /v1/events dead pid failed");
+    playback.agent.tick();
+    if (playback.agent.sessionCount() != 1)
+        throw std::runtime_error("Observed session with dead PID was not rejected");
+
+    // Session persistence round-trip
+    playback.agent.reloadSessionsForTest();
+    if (playback.agent.sessionCount() != 1)
+        throw std::runtime_error("Persisted sessions.json did not reload cleanly");
+
+    // 6. Fast voice command router
+    const auto f1 = VoiceLoop::matchFastVoiceCommand("坐下。");
+    const auto f2 = VoiceLoop::matchFastVoiceCommand("换女仆装！");
+    const auto f3 = VoiceLoop::matchFastVoiceCommand("等下顺便帮我查一下日志再坐下");
+    if (!f1 || f1->type != "motion" || f1->value != "seated" ||
+        !f2 || f2->type != "outfit" || f2->value != "maid" || f3.has_value())
+        throw std::runtime_error("VoiceLoop fast command matcher failed");
+
+    std::puts("Agent smoke: verified LocalServer HTTP (/health, auth, /control, /memory + v1 migration, /events + dedup + dead-PID), sessions.json persistence, and fast voice commands");
 }
 } // namespace zzz

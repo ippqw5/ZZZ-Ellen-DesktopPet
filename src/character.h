@@ -68,7 +68,6 @@ struct CharacterSpec {
     std::wstring_view chatTitle;
 
     std::string_view profileDirName;
-    std::string_view previousProfileDirName;
     std::string_view seatedPropsGlb;
     std::string_view faceLightmapFilename;
     std::string_view metalMatcapFilename;

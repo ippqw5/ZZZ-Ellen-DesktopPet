@@ -69,6 +69,11 @@ Microphone::Microphone() = default;
 Microphone::~Microphone() = default;
 bool Microphone::recording() const { return bool(capture_); }
 
+std::span<const std::int16_t> Microphone::samples() const
+{
+    return capture_ ? std::span<const std::int16_t>(capture_->samples) : std::span<const std::int16_t>{};
+}
+
 void Microphone::start(std::wstring_view name)
 {
     if (capture_) throw std::logic_error("A microphone capture is already running");

@@ -59,7 +59,6 @@ CharacterSpec buildEllenCharacter()
     spec.chatTitle = L"艾莲 · 对话";
 
     spec.profileDirName = "ellen";
-    spec.previousProfileDirName = "EllenJoeDev";
     spec.seatedPropsGlb = "Props.glb";
     spec.faceLightmapFilename = "Female_Face_Lightmap.png";
     spec.metalMatcapFilename = "Eff_MatCap_019.png";

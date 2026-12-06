@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}],
+    "Interrupt": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "python tools/hooks/codex_status_hook.py"}]}]
+  }
+}

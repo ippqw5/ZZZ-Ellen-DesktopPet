@@ -130,8 +130,7 @@ int wmain(int argc, wchar_t** argv)
             else if (arg == L"--window-smoke") smoke = zzz::DesktopCheck::window;
             else if (arg == L"--seat-smoke") smoke = zzz::DesktopCheck::seat;
             else if (arg == L"--voice-smoke") smoke = zzz::DesktopCheck::voice;
-            else if (arg == L"--chat-smoke") smoke = zzz::DesktopCheck::chat;
-            else if (arg == L"--stt-smoke") smoke = zzz::DesktopCheck::microphone;
+            else if (arg == L"--agent-smoke") smoke = zzz::DesktopCheck::agent;
             else if (arg == L"--stockings-off") stockings = false;
             else if (arg == L"--springs-off") springs = false;
             else if (arg == L"--perspective") perspectiveOverride = true;
@@ -143,7 +142,7 @@ int wmain(int argc, wchar_t** argv)
                     "[--render output.png] [--render-time seconds] [--render-width px] [--render-height px] "
                     "[--benchmark-frames count] [--camera-output camera.json] "
                     "[--data-dir <folder>] "
-                    "[--window-smoke|--seat-smoke|--voice-smoke|--chat-smoke|--stt-smoke] "
+                    "[--window-smoke|--seat-smoke|--voice-smoke|--agent-smoke] "
                     "[--stockings-off] [--springs-off]\n",
                     zzz::availableCharactersList().c_str());
                 return 0;

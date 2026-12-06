@@ -234,15 +234,14 @@ void Renderer::fitCamera(SceneBuffers& scene) const
 
 void Renderer::fitUnifiedCamera(SceneBuffers& scene, const UnifiedCamera& camera, bool isotropic) const
 {
-    constexpr float defaultCameraDistance = 0.78f;
+    constexpr float defaultCameraDistance = 0.72f;
     float xScale = 1.f, yScale = 1.f;
     if (isotropic) {
-        // Isotropic physical-pixel framing: 1m horizontally and 1m vertically map to equal pixels.
+        // Height-referenced isotropic physical-pixel framing so portrait windows trim dead horizontal margin cleanly.
         const float w = float(std::max(1, area_.width));
         const float h = float(std::max(1, area_.height));
-        const float minDim = std::min(w, h);
-        xScale = camera.focalBySensorWidth * (minDim / w);
-        yScale = camera.focalBySensorWidth * (minDim / h);
+        xScale = camera.focalBySensorWidth * (h / w);
+        yScale = camera.focalBySensorWidth;
     } else {
         const float aspect = float(std::max(1, canvasWidth_)) / float(std::max(1, canvasHeight_));
         const float fit = std::min(1.f, aspect / camera.referenceAspect);

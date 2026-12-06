@@ -168,8 +168,8 @@ public:
         stop();
         if (!comInitialized_) {
             const auto result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-            checkAudio(result, "Initialize audio COM");
-            comInitialized_ = true;
+            if (result != RPC_E_CHANGED_MODE) checkAudio(result, "Initialize audio COM");
+            comInitialized_ = SUCCEEDED(result);
         }
         if (!engine_) checkAudio(XAudio2Create(engine_.ReleaseAndGetAddressOf()), "Create XAudio2");
         if (!master_) checkAudio(engine_->CreateMasteringVoice(&master_), "Open the default audio output");

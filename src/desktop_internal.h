@@ -1,8 +1,9 @@
 #pragma once
 
+#include "agent_panel.h"
 #include "desktop.h"
-#include "chat_panel.h"
 #include "desktop_layer.h"
+#include "local_server.h"
 #include "ui_window.h"
 #include "voice.h"
 
@@ -31,7 +32,7 @@ inline constexpr UINT frameReadyMessage = WM_APP + 3;
 inline constexpr int menuHotkeyId = 1;
 inline constexpr int voiceHotkeyId = 2;
 inline constexpr DWORD captionedAvatarStyle = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-inline constexpr WindowSize avatarClientSize{1040, 1216};
+inline constexpr WindowSize avatarClientSize{624, 880};
 // Shared crop for standing, sitting and the full pickup cycle, including the tail swing on entry.
 inline constexpr POINT avatarProjectionCenter{973, 593};
 inline constexpr double restAfterDrag = .35;
@@ -45,13 +46,9 @@ enum MenuAction : UINT {
     toggleClickThrough,
     toggleFrame,
     openSettings,
-    openChat,
     stopMotion,
     toggleFps,
     togglePerspective,
-    toggleChatEnabled,
-    toggleVoiceInput,
-    toggleVoiceReply,
     wearOutfitBase = 100,
     playIdleBase = 200,
     playSeated = 250,
@@ -152,7 +149,8 @@ struct DesktopPlayback {
     const ProfilePaths& profile;
     DesktopSettings settings;
     std::optional<VoiceReactions> speech;
-    std::optional<ChatPanel> chat;
+    LocalServer localServer;
+    AgentPanel agent;
     HeadPat headPat;
     ClickThroughLayer layer;
     FpsOverlay fpsOverlay;
@@ -160,11 +158,6 @@ struct DesktopPlayback {
     HWND avatar, controls = nullptr, settingsDialog = nullptr;
     UiWindow settingsUi;
     DesktopSettings settingsDraft;
-    ChatProviderSettings providerSaved;
-    ChatProviderSettings providerDraft;
-    std::vector<AgentModelOption> dshModelCatalog;
-    std::vector<AgentModelOption> codexModelCatalog;
-    bool providerCustomModel = false;
     std::string settingsError;
     VoiceConfigSnapshot voiceDraft;
     bool voiceDraftLoaded = false;
@@ -174,7 +167,10 @@ struct DesktopPlayback {
     bool voiceOnlySelected = false;
     std::string voiceStatus;
     enum class Shortcut { none, menu, voice };
+    enum class SettingsTab { general, voice, agent };
     Shortcut shortcutCapture = Shortcut::none;
+    std::optional<SettingsTab> pendingSettingsTab;
+    bool agentTabPrepared = false;
     FrameTimer frameTimer;
     GpuFrameReady frameReady;
     std::optional<PendingFrame> pendingFrame;
@@ -216,7 +212,7 @@ struct DesktopPlayback {
         IDCompositionDevice* composition, IDCompositionVisual* root, IDCompositionVisual* visual, HWND avatar,
         const std::filesystem::path& assets, const std::filesystem::path& standingAssets,
         const std::filesystem::path& unifiedAssets, const ProfilePaths& profile, DesktopSettings initialSettings,
-        bool seated);
+        bool seated, bool smokeTest = false);
     ~DesktopPlayback();
 
     void addTrayIcon();
@@ -224,8 +220,6 @@ struct DesktopPlayback {
     void registerHotkeys();
     bool hasUnifiedSeat() const;
     bool canStand() const { return hasUnifiedSeat() || !standingAssets.empty(); }
-    bool voiceInputActive() const { return settings.chatEnabled && settings.voiceInputEnabled; }
-    bool voiceReplyActive() const { return settings.chatEnabled && settings.voiceReplyEnabled; }
     double elapsed() const { return std::chrono::duration<double>(Clock::now() - started).count(); }
     Clock::duration frameInterval() const;
     void startFrames();
@@ -239,7 +233,6 @@ struct DesktopPlayback {
     DesktopScene& getUnifiedScene();
     DesktopScene& getScene(bool seated);
     void setAvatarPerspective(bool enabled);
-    void setChatFeatures(bool chatEnabled, bool voiceInputEnabled, bool voiceReplyEnabled);
     void zoom(int delta, POINT cursor);
     void setTopmost();
     void placeFpsOverlay();
@@ -247,7 +240,7 @@ struct DesktopPlayback {
     void createBackdrop();
     void sizeBackdrop(WindowSize size);
     void changeFrame();
-    void showSettings();
+    void showSettings(std::optional<SettingsTab> initialTab = std::nullopt);
     void closeSettings();
     void drawSettings();
     void applySettings();
@@ -270,6 +263,7 @@ struct DesktopPlayback {
     void endPointerDrag(bool cancel = false);
     void observeHead(const DesktopScene& active, const Scene* headScene, double seconds);
     void updateSpeechBubble(const DesktopScene& active, const Scene* headScene);
+    void updateAgentControls(double seconds);
     void move(HWND window, double seconds, bool deferReadback = false);
     void finishFrame(const PendingFrame& frame, bool gpuReady);
 };
@@ -285,5 +279,6 @@ void checkPanelFollow(DesktopPlayback& playback);
 void checkControls(HWND window, DesktopPlayback& playback);
 void checkEventVoices(DesktopPlayback& playback, const std::filesystem::path& library);
 void checkUnifiedSeat(HWND window, DesktopPlayback& playback);
+void checkAgent(HWND window, DesktopPlayback& playback);
 
 } // namespace zzz

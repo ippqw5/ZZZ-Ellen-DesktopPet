@@ -51,6 +51,29 @@ DEFAULT_EMOTION_REFS_JSON: Path | None = _env_path("ELLEN_EMOTION_REFS_JSON")
 def _has_default_gpt_sovits_config() -> bool:
     return DEFAULT_GPT_SOVITS_CONFIG is not None and DEFAULT_GPT_SOVITS_CONFIG.is_file()
 
+
+def _has_gpt_sovits_payload(payload: dict) -> bool:
+    return any(
+        bool(str(payload.get(key) or "").strip())
+        for key in ("gptSovitsRoot", "gptSovitsConfig", "emotionRefsPath", "refAudioPath", "gptSovitsUrl")
+    )
+
+
+def _resolve_backend(payload: dict) -> str:
+    explicit = str(payload.get("backend") or "").strip().lower()
+    if explicit:
+        return explicit
+    if _has_default_gpt_sovits_config() or _has_gpt_sovits_payload(payload):
+        return "gpt_sovits"
+    return "onecore"
+
+
+def _apply_gpt_sovits_payload_paths(payload: dict) -> None:
+    if payload.get("gptSovitsRoot"):
+        GSV_WORKER.root = Path(str(payload["gptSovitsRoot"]))
+    if payload.get("gptSovitsConfig"):
+        GSV_WORKER.config_path = Path(str(payload["gptSovitsConfig"]))
+
 POWERSHELL_WORKER_SCRIPT = r"""
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -484,10 +507,7 @@ def synthesize_gpt_sovits(payload: dict) -> tuple[bytes, str, int, str, str]:
 
     # Prefer in-process fine-tuned GPT-SoVITS v2 if available in current Python environment
     if not payload.get("forceExternalHttp"):
-        if payload.get("gptSovitsRoot"):
-            GSV_WORKER.root = Path(str(payload["gptSovitsRoot"]))
-        if payload.get("gptSovitsConfig"):
-            GSV_WORKER.config_path = Path(str(payload["gptSovitsConfig"]))
+        _apply_gpt_sovits_payload_paths(payload)
         try:
             wav_bytes, ms = GSV_WORKER.synthesize(
                 clean_text=clean_text,
@@ -569,7 +589,7 @@ class TtsRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "Missing text"})
                 return
 
-            backend = str(payload.get("backend", "gpt_sovits")).lower()
+            backend = _resolve_backend(payload)
             if backend == "gpt_sovits":
                 wav_bytes, voice_used, ms, emotion, _ref_name = synthesize_gpt_sovits(payload)
             else:
@@ -628,9 +648,10 @@ def run_stdio_loop(preload_gpt_sovits: bool = False, preload_async: bool = False
         try:
             payload = json.loads(line)
             op = str(payload.get("op", "")).strip().lower()
-            backend = str(payload.get("backend", "gpt_sovits")).lower()
+            backend = _resolve_backend(payload)
             if op == "prewarm":
                 if backend == "gpt_sovits":
+                    _apply_gpt_sovits_payload_paths(payload)
                     ref_audio, prompt_text, prompt_lang = resolve_emotion_reference("calm", payload)
                     if not ref_audio or not os.path.isfile(ref_audio):
                         raise FileNotFoundError(f"GPT-SoVITS reference audio not found for prewarm: {ref_audio}")

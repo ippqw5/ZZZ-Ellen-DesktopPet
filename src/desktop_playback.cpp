@@ -46,10 +46,11 @@ DesktopPlayback::DesktopPlayback(const CharacterSpec& character, Renderer& rende
     IDCompositionDevice* composition, IDCompositionVisual* root, IDCompositionVisual* visual, HWND avatar,
     const std::filesystem::path& assets, const std::filesystem::path& standingAssets,
     const std::filesystem::path& unifiedAssets, const ProfilePaths& profile, DesktopSettings initialSettings,
-    bool seated)
+    bool seated, bool smokeTest)
     : character(character), renderer(renderer), factory(factory), composition(composition), root(root), visual(visual),
       assets(assets), standingAssets(standingAssets), unifiedAssets(unifiedAssets), profile(profile),
-      settings(initialSettings), avatar(avatar), frameTimer(avatar), frameReady(renderer.device(), avatar),
+      settings(initialSettings), localServer(profile, smokeTest), agent(profile, assets, localServer),
+      avatar(avatar), frameTimer(avatar), frameReady(renderer.device(), avatar),
       scenes(character.outfits.size() * 2), unifiedScenes(character.outfits.size()),
       seatTransition(seated ? Scene::seatTransitionDuration : 0.0),
       outfit(scene.outfit()), requestedSeated(seated), displayedSeated(seated),
@@ -57,6 +58,7 @@ DesktopPlayback::DesktopPlayback(const CharacterSpec& character, Renderer& rende
 {
     composedPerspective = settings.avatarPerspective;
     renderer.setAvatarPerspective(settings.avatarPerspective);
+    agent.applySettings(settings.workspacePersonaMode, settings.fastVoiceCommands);
     if (scene.hasUnifiedCamera()) {
         unifiedScenes.at(outfit).emplace(DesktopScene{std::move(scene), 0});
     } else {
@@ -95,12 +97,12 @@ void DesktopPlayback::registerHotkeys()
     unregisterHotkeys();
     if (settings.clickThrough || settingsDialog) return;
     const auto button = [&](int id, Hotkey key) {
+        if (key.empty()) return false;
         return RegisterHotKey(controls, id, key.modifiers | MOD_NOREPEAT, key.key) != FALSE;
     };
     hotkeyRegistered = button(menuHotkeyId, settings.menu);
-    const bool wantVoiceHotkey = voiceInputActive();
-    voiceHotkeyRegistered = wantVoiceHotkey ? button(voiceHotkeyId, settings.voice) : false;
-    if (!hotkeyRegistered || (wantVoiceHotkey && !voiceHotkeyRegistered))
+    voiceHotkeyRegistered = button(voiceHotkeyId, settings.voice);
+    if ((!settings.menu.empty() && !hotkeyRegistered) || (!settings.voice.empty() && !voiceHotkeyRegistered))
         std::fputs("A menu or recording shortcut is unavailable. Change it from the pet or tray menu.\n", stderr);
 }
 
@@ -221,35 +223,6 @@ void DesktopPlayback::setAvatarPerspective(bool enabled)
     move(avatar, lastSeatSeconds.value_or(elapsed()));
 }
 
-void DesktopPlayback::setChatFeatures(bool chatEnabled, bool voiceInputEnabled, bool voiceReplyEnabled)
-{
-    if (settings.chatEnabled == chatEnabled && settings.voiceInputEnabled == voiceInputEnabled &&
-        settings.voiceReplyEnabled == voiceReplyEnabled)
-        return;
-    const bool wasReplyActive = voiceReplyActive();
-    auto changed = settings;
-    changed.chatEnabled = chatEnabled;
-    changed.voiceInputEnabled = voiceInputEnabled;
-    changed.voiceReplyEnabled = voiceReplyEnabled;
-    saveWindowSettings(character, profile, changed);
-    settings = changed;
-    if (settingsDialog) {
-        settingsDraft.chatEnabled = settings.chatEnabled;
-        settingsDraft.voiceInputEnabled = settings.voiceInputEnabled;
-        settingsDraft.voiceReplyEnabled = settings.voiceReplyEnabled;
-    }
-    if (chat) {
-        chat->setVoiceFeatures(voiceInputActive(), voiceReplyActive());
-        if (!settings.chatEnabled) {
-            chat->shutdown();
-            speechBubble.hide();
-        } else if (!wasReplyActive && voiceReplyActive()) {
-            chat->warmSpeech();
-        }
-    }
-    registerHotkeys();
-}
-
 void DesktopPlayback::zoom(int delta, POINT cursor)
 {
     if (settings.clickThrough || pickup.held || menuOpen || settingsDialog || WindowFromPoint(cursor) != avatar)
@@ -287,7 +260,7 @@ void DesktopPlayback::setClickThrough(bool enabled)
     finishPendingFrame(true);
     settings.clickThrough = enabled;
     if (enabled) {
-        if (chat) chat->close();
+        agent.stopVoice();
         if (settingsDialog) closeSettings();
         if (pointerDrag) endPointerDrag();
         else finishMovement(elapsed());
@@ -380,7 +353,6 @@ void DesktopPlayback::wear(std::size_t next, bool preserveDialogue)
     outfit = next;
     headPat = {};
     if (!preserveDialogue) {
-        if (chat) chat->mute();
         if (speech) speech->outfitChanged();
     }
 }
@@ -497,24 +469,7 @@ void DesktopPlayback::select(UINT action, bool fromTray)
         placeFpsOverlay();
         break;
     }
-    case openSettings: showSettings(); break;
-    case toggleChatEnabled:
-        setChatFeatures(!settings.chatEnabled, settings.voiceInputEnabled, settings.voiceReplyEnabled);
-        break;
-    case toggleVoiceInput:
-        if (settings.chatEnabled)
-            setChatFeatures(settings.chatEnabled, !settings.voiceInputEnabled, settings.voiceReplyEnabled);
-        break;
-    case toggleVoiceReply:
-        if (settings.chatEnabled)
-            setChatFeatures(settings.chatEnabled, settings.voiceInputEnabled, !settings.voiceReplyEnabled);
-        break;
-    case openChat:
-        if (chat && settings.chatEnabled) {
-            if (chat->visible()) chat->close();
-            else chat->open(avatar, outfit);
-        }
-        break;
+    case openSettings: showSettings(SettingsTab::general); break;
     }
 }
 
@@ -559,20 +514,6 @@ void DesktopPlayback::menu(std::optional<POINT> position, bool fromTray)
         }
     }
     if (!settings.clickThrough) {
-        if (chat) {
-            if (!fromTray) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(popup, MF_STRING | (settings.chatEnabled ? MF_CHECKED : 0),
-                toggleChatEnabled, L"聊天功能");
-            const UINT subFlags = settings.chatEnabled ? 0u : MF_GRAYED;
-            AppendMenuW(popup, MF_STRING | subFlags | (settings.voiceInputEnabled ? MF_CHECKED : 0),
-                toggleVoiceInput, L"  └ 语音输入");
-            const std::wstring voiceReplyLabel = L"  └ " + std::wstring(character.displayNameWide) + L"语音回复";
-            AppendMenuW(popup, MF_STRING | subFlags | (settings.voiceReplyEnabled ? MF_CHECKED : 0),
-                toggleVoiceReply, voiceReplyLabel.c_str());
-            AppendMenuW(popup, MF_STRING | subFlags | ((settings.chatEnabled && chat->visible()) ? MF_CHECKED : 0),
-                openChat, L"  └ 聊天窗口");
-            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-        }
         AppendMenuW(popup, MF_STRING, toggleFrame, framed ? L"恢复透明桌宠" : L"显示窗口边框");
         AppendMenuW(popup, MF_STRING | (settings.avatarPerspective ? MF_CHECKED : 0),
             togglePerspective, L"透视镜头");
@@ -624,16 +565,19 @@ WindowSize DesktopPlayback::projectionForScale(float scale) const
 WindowSize DesktopPlayback::prepareComposition(const DesktopScene& active, WindowPose pose)
 {
     if (active.scene.hasUnifiedCamera()) {
-        const int maxDiameter = std::min(avatarClientSize.width, avatarClientSize.height);
-        const int diameter = std::clamp(alignedCropExtent(int(std::lround(768.f * settings.avatarScale))),
-            320, maxDiameter);
+        const int targetHeight = std::clamp(
+            alignedCropExtent(int(std::lround(588.f * settings.avatarScale))),
+            320, avatarClientSize.height);
+        const int targetWidth = std::clamp(
+            alignedCropExtent(int(std::lround(float(targetHeight) * float(avatarClientSize.width) / float(avatarClientSize.height)))),
+            224, avatarClientSize.width);
         const WindowSize next = projectionForScale(settings.avatarScale);
         renderer.setAvatarPerspective(settings.avatarPerspective);
-        if (renderer.canvasWidth() != diameter || renderer.canvasHeight() != diameter ||
+        if (renderer.canvasWidth() != targetWidth || renderer.canvasHeight() != targetHeight ||
             windowPose != pose || outfit != composedOutfit ||
             composedPerspective != settings.avatarPerspective) {
-            if (renderer.canvasWidth() != diameter || renderer.canvasHeight() != diameter)
-                renderer.resize(diameter, diameter);
+            if (renderer.canvasWidth() != targetWidth || renderer.canvasHeight() != targetHeight)
+                renderer.resize(targetWidth, targetHeight);
             windowPose = pose;
             composedOutfit = outfit;
             composedPerspective = settings.avatarPerspective;
@@ -802,30 +746,17 @@ void DesktopPlayback::observeHead(const DesktopScene& active, const Scene* headS
 
 void DesktopPlayback::updateSpeechBubble(const DesktopScene& active, const Scene* headScene)
 {
-    if (!chat || !settings.chatEnabled || IsIconic(avatar)) {
+    const auto bubbleText = agent.bubbleText();
+    if (bubbleText.empty() || IsIconic(avatar)) {
         speechBubble.hide();
-        if (chat) chat->hideVoiceBubble();
         return;
     }
     POINT origin{};
     if (!ClientToScreen(avatar, &origin)) {
         speechBubble.hide();
-        chat->hideVoiceBubble();
         return;
     }
-    const RECT ellenScreenRect{
-        origin.x + displayedImage.left,
-        origin.y + displayedImage.top,
-        origin.x + displayedImage.right,
-        origin.y + displayedImage.bottom,
-    };
-    chat->updateVoiceBubble(avatar, ellenScreenRect, settings.topmost, settings.clickThrough);
-
-    const auto bubble = chat->replyBubble();
-    if (!bubble) {
-        speechBubble.hide();
-        return;
-    }
+    const ReplyBubbleState bubble{std::wstring(bubbleText), (std::uint64_t{1} << 63) | agent.revision(), 1.f};
     int headX = origin.x + (displayedImage.left + displayedImage.right) / 2;
     int headY = origin.y + displayedImage.top + (displayedImage.bottom - displayedImage.top) / 5;
     int headRadius = 36;
@@ -840,21 +771,54 @@ void DesktopPlayback::updateSpeechBubble(const DesktopScene& active, const Scene
     }
     const HWND owner = settings.clickThrough ? layer.handle() : avatar;
     speechBubble.update(avatar, owner, {headX, headY}, headRadius,
-        character.displayNameWide, bubble->text, bubble->revision, bubble->alpha, settings.topmost);
+        character.displayNameWide, bubble.text, bubble.revision, bubble.alpha, settings.topmost);
+}
+
+void DesktopPlayback::updateAgentControls(double seconds)
+{
+    const bool enabled = settings.agentEnabled && !settings.clickThrough && !IsIconic(avatar);
+    if (!enabled) {
+        agent.updateControls(avatar, settings.topmost, false);
+        return;
+    }
+    std::uint64_t layoutKey = 14695981039346656037ull;
+    const auto mix = [&](std::int64_t v) {
+        layoutKey ^= static_cast<std::uint64_t>(v);
+        layoutKey *= 1099511628211ull;
+    };
+    mix(displayedImage.left);
+    mix(displayedImage.top);
+    mix(displayedImage.right);
+    mix(displayedImage.bottom);
+    mix(displayedSeated ? 1 : 0);
+    mix(framed ? 1 : 0);
+    mix(settings.avatarPerspective ? 1 : 0);
+
+    const bool inSeatTransition = hasUnifiedSeat() &&
+        seatTransition > 1e-4 && seatTransition < Scene::seatTransitionDuration - 1e-4;
+    const bool freezeAnchor = pickup.held || movingAvatar || pointerDrag.has_value() ||
+        hitRegionSuspended || hitRegionExpanded || pickup.weight(seconds) > 0.f ||
+        seconds < resumeAt || inSeatTransition;
+    agent.updateControls(avatar, settings.topmost, true, false, layoutKey, freezeAnchor);
 }
 
 void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
 {
     finishPendingFrame(true);
-    if (chat) {
-        chat->setDesktopContext(currentPoseLabel());
-        chat->tick(outfit);
-        for (const auto& action : chat->takeActions()) executeChatAction(action);
+    agent.setDesktopContext(std::string(character.outfit(outfit).displayNameUtf8), currentPoseLabel());
+    agent.setSettingsOpen(settingsDialog != nullptr);
+    agent.tick();
+    for (const auto& action : agent.takeActions()) executeChatAction(action);
+    if (agent.takeSettingsToggleRequest()) {
+        if (settingsDialog) closeSettings();
+        else showSettings(SettingsTab::agent);
     }
+    if (agent.takeCloseSettingsRequest()) closeSettings();
     if (settingsDialog) drawSettings();
+    if (agent.takeCloseSettingsRequest()) closeSettings();
     if (IsIconic(window)) {
+        agent.updateControls(avatar, settings.topmost, false);
         speechBubble.hide();
-        if (chat) chat->hideVoiceBubble();
         return;
     }
 
@@ -862,6 +826,20 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
     const bool inVrmPickup = !standingAssets.empty() &&
         (pickup.held || pickup.weight(seconds) > 0.f || seconds < resumeAt);
     const bool inManualIdle = !standingAssets.empty() && manualIdle.has_value() && !inVrmPickup;
+    auto standingIdle = manualIdle;
+    if (!standingIdle && !inVrmPickup) {
+        std::string_view clip;
+        if (agent.state() == AgentState::running) clip = "thinking";
+        else if (agent.state() == AgentState::waiting) clip = "curious";
+        else if (agent.state() == AgentState::completed) clip = "relaxed";
+        if (!clip.empty()) {
+            const auto idle = std::find_if(character.standingIdles.begin(), character.standingIdles.end(),
+                [&](const auto& candidate) { return candidate.clipName == clip; });
+            if (idle != character.standingIdles.end())
+                standingIdle = ManualIdle{std::size_t(idle - character.standingIdles.begin()),
+                    std::max(0.0, seconds - agent.stateAge())};
+        }
+    }
 
     DesktopScene* activePtr = nullptr;
     const Scene* headScene = nullptr;
@@ -897,7 +875,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
         const bool useStandingActor = !standingAssets.empty() &&
             (inVrmPickup || (atStanding && !requestedSeated));
 
-        if (speech && atStanding && !requestedSeated && !inVrmPickup && !inManualIdle) {
+        if (speech && atStanding && !requestedSeated && !inVrmPickup && !standingIdle) {
             const auto [slot, phase] = Scene::standingIdle(standingTime);
             if (standingTime < 30 || phase >= 1) speech->observeIdle(slot, seconds);
         }
@@ -912,7 +890,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
                 standingYaw = std::atan2(cam->position[0] - offset[0], cam->position[2] - offset[2]);
             }
             vrm.scene.setStandingPlacement(offset, standingYaw);
-            vrm.scene.animateStanding(seconds, pickup, mouth, true, manualIdle, standingTime);
+            vrm.scene.animateStanding(seconds, pickup, mouth, true, standingIdle, standingTime);
             const bool heldOrBlending = pickup.held || pickup.weight(seconds) > 0.f;
             actorOverlay = ActorOverlay{&vrm.scene, vrm.gpuIndex, true};
             headScene = &vrm.scene;
@@ -927,7 +905,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
         auto& active = getVrmStandingScene();
         activePtr = &active;
         headScene = &active.scene;
-        active.scene.animateStanding(seconds, pickup, mouth, true, manualIdle);
+        active.scene.animateStanding(seconds, pickup, mouth, true, standingIdle);
         seated = false;
         pose = (pickup.held || pickup.weight(seconds) > 0.f) ? WindowPose::pickup : WindowPose::standing;
     } else {
@@ -936,12 +914,12 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
         auto& active = getScene(seated);
         activePtr = &active;
         headScene = &active.scene;
-        if (speech && !seated && !pickup.held && !manualIdle && seconds >= resumeAt) {
+        if (speech && !seated && !pickup.held && !standingIdle && seconds >= resumeAt) {
             const auto [slot, phase] = Scene::standingIdle(seconds);
             if (seconds < 30 || phase >= 1) speech->observeIdle(slot, seconds);
         }
         if (seated) active.scene.animateSeated(seconds, mouth);
-        else active.scene.animateStanding(seconds, pickup, mouth, true, manualIdle);
+        else active.scene.animateStanding(seconds, pickup, mouth, true, standingIdle);
         pose = seated ? WindowPose::seated : WindowPose::standing;
         if (!seated && (pickup.held || pickup.weight(seconds) > 0.f)) pose = WindowPose::pickup;
     }
@@ -1003,9 +981,10 @@ void DesktopPlayback::finishFrame(const PendingFrame& frame, bool gpuReady)
         present();
     }
     maskCurrent = frame.needsRegion;
+    displayedSeated = frame.seated;
     if (speech) observeHead(*frame.scene, frame.headScene, frame.seconds);
     updateSpeechBubble(*frame.scene, frame.headScene);
-    displayedSeated = frame.seated;
+    updateAgentControls(frame.seconds);
     ++movingFrames;
     if (settings.showFps) fpsOverlay.framePresented(avatar, settings.clickThrough ? layer.handle() : avatar);
 }

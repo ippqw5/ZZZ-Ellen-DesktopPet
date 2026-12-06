@@ -14,8 +14,8 @@
 
 namespace zzz {
 namespace {
-constexpr std::array<const char*, 2> agentProviderIds{"dsh", "codex"};
-constexpr std::array<const char*, 2> agentProviderLabels{"DeepSeek (dsh)", "Codex (GPT)"};
+constexpr std::array<const char*, 3> personaModeIds{"off", "light", "full"};
+constexpr std::array<const char*, 3> personaModeLabels{"关闭", "轻量口吻（默认）", "完整人设"};
 
 constexpr std::array<const char*, 7> triggerLabels{
     "摸头 (head)",
@@ -26,6 +26,13 @@ constexpr std::array<const char*, 7> triggerLabels{
     "待机 · 思考 (idle.thinking)",
     "待机 · 好奇 (idle.curious)",
 };
+
+int personaModeIndex(std::string_view mode)
+{
+    if (mode == "off") return 0;
+    if (mode == "full") return 2;
+    return 1;
+}
 
 std::string lowerAscii(std::string_view text)
 {
@@ -59,6 +66,7 @@ std::optional<std::filesystem::path> pickWavFile(HWND owner)
 
 std::string hotkeyLabel(Hotkey hotkey)
 {
+    if (hotkey.empty()) return "未绑定";
     std::string label;
     if (hotkey.modifiers & MOD_CONTROL) label += "Ctrl + ";
     if (hotkey.modifiers & MOD_ALT) label += "Alt + ";
@@ -91,47 +99,53 @@ void DesktopPlayback::applySettings()
     settingsError.clear();
     if (draft.frameRateLimit < DesktopSettings::minFrameRate || draft.frameRateLimit > DesktopSettings::maxFrameRate)
         settingsError = "帧率上限请输入 15–240 的整数。";
-    else if (!draft.menu.valid() || !draft.voice.valid()) settingsError = "请选择 F1–F12、字母、数字或空格，可加修饰键。";
-    else if (draft.menu == draft.voice) settingsError = "菜单与录音快捷键必须不同。";
+    else if ((!draft.menu.empty() && !draft.menu.valid()) || (!draft.voice.empty() && !draft.voice.valid()))
+        settingsError = "请选择 F1–F12、字母、数字或空格（可加修饰键），或点击「删除绑定」。";
+    else if (!draft.menu.empty() && !draft.voice.empty() && draft.menu == draft.voice)
+        settingsError = "菜单与录音快捷键必须不同。";
     else if (draft.menu != settings.menu || draft.voice != settings.voice) {
-        const bool menuAvailable = RegisterHotKey(controls, menuHotkeyId, draft.menu.modifiers | MOD_NOREPEAT, draft.menu.key);
-        const bool voiceAvailable = RegisterHotKey(controls, voiceHotkeyId, draft.voice.modifiers | MOD_NOREPEAT, draft.voice.key);
-        if (menuAvailable) UnregisterHotKey(controls, menuHotkeyId);
-        if (voiceAvailable) UnregisterHotKey(controls, voiceHotkeyId);
+        const bool menuAvailable = draft.menu.empty() ||
+            RegisterHotKey(controls, menuHotkeyId, draft.menu.modifiers | MOD_NOREPEAT, draft.menu.key);
+        const bool voiceAvailable = draft.voice.empty() ||
+            RegisterHotKey(controls, voiceHotkeyId, draft.voice.modifiers | MOD_NOREPEAT, draft.voice.key);
+        if (!draft.menu.empty() && menuAvailable) UnregisterHotKey(controls, menuHotkeyId);
+        if (!draft.voice.empty() && voiceAvailable) UnregisterHotKey(controls, voiceHotkeyId);
         if (!menuAvailable) settingsError = "这个菜单快捷键已被 Windows 或其他程序占用。";
         else if (!voiceAvailable) settingsError = "这个录音快捷键已被 Windows 或其他程序占用。";
     }
-    else if (chat && providerDraft.modelFor(providerDraft.provider).empty())
-        settingsError = "请为当前 AI Agent 后端选择或输入模型 ID。";
     if (!settingsError.empty()) return;
     try {
         if (draft.frameRateLimit != settings.frameRateLimit || draft.avatarScale != settings.avatarScale ||
             draft.showFps != settings.showFps ||
             draft.avatarPerspective != settings.avatarPerspective ||
-            draft.chatEnabled != settings.chatEnabled ||
-            draft.voiceInputEnabled != settings.voiceInputEnabled ||
-            draft.voiceReplyEnabled != settings.voiceReplyEnabled) {
-            const bool wasReplyActive = voiceReplyActive();
+            draft.agentEnabled != settings.agentEnabled ||
+            draft.workspacePersonaMode != settings.workspacePersonaMode ||
+            draft.fastVoiceCommands != settings.fastVoiceCommands) {
             auto changed = settings;
             changed.frameRateLimit = draft.frameRateLimit;
             changed.avatarScale = draft.avatarScale;
             changed.showFps = draft.showFps;
             changed.avatarPerspective = draft.avatarPerspective;
-            changed.chatEnabled = draft.chatEnabled;
-            changed.voiceInputEnabled = draft.voiceInputEnabled;
-            changed.voiceReplyEnabled = draft.voiceReplyEnabled;
+            changed.agentEnabled = draft.agentEnabled;
+            changed.workspacePersonaMode = draft.workspacePersonaMode;
+            changed.fastVoiceCommands = draft.fastVoiceCommands;
             saveWindowSettings(character, profile, changed);
             const bool perspectiveChanged = settings.avatarPerspective != changed.avatarPerspective;
+            const bool agentDisabled = settings.agentEnabled && !changed.agentEnabled;
+            const bool agentReenabled = !settings.agentEnabled && changed.agentEnabled;
             settings = changed;
             if (perspectiveChanged) {
                 renderer.setAvatarPerspective(settings.avatarPerspective);
                 seatedReference.reset();
             }
-            if (chat) {
-                chat->setVoiceFeatures(voiceInputActive(), voiceReplyActive());
-                if (!settings.chatEnabled) chat->shutdown();
-                else if (!wasReplyActive && voiceReplyActive()) chat->warmSpeech();
+            agent.applySettings(settings.workspacePersonaMode, settings.fastVoiceCommands);
+            if (agentDisabled) {
+                agent.shutdown();
+                agentTabPrepared = false;
+            } else if (agentReenabled) {
+                agentTabPrepared = false;
             }
+            updateAgentControls(elapsed());
             hitRegionDirty = true;
             placeFpsOverlay();
         }
@@ -141,11 +155,6 @@ void DesktopPlayback::applySettings()
             changed.voice = draft.voice;
             saveHotkeys(profile, changed);
             settings = changed;
-        }
-        if (chat && providerDraft != providerSaved) {
-            saveChatProviderSettings(profile, providerDraft);
-            providerSaved = providerDraft;
-            chat->syncProviderSettings(providerDraft);
         }
         if (speech && voiceDraftLoaded && voiceDraftDirty) {
             speech->saveConfig(voiceDraft);
@@ -159,28 +168,27 @@ void DesktopPlayback::applySettings()
     }
 }
 
-void DesktopPlayback::showSettings()
+void DesktopPlayback::showSettings(std::optional<SettingsTab> initialTab)
 {
+    if (initialTab) pendingSettingsTab = initialTab;
     if (settingsDialog) {
+        if (settings.agentEnabled && initialTab && *initialTab == SettingsTab::agent) {
+            agent.prepareActivityTab();
+            agentTabPrepared = true;
+        }
         settingsUi.show();
+        agent.setSettingsOpen(true);
         return;
     }
+    agentTabPrepared = false;
+    if (settings.agentEnabled && initialTab && *initialTab == SettingsTab::agent) {
+        agent.prepareActivityTab();
+        agentTabPrepared = true;
+    }
     const std::wstring title(character.settingsTitle);
-    settingsUi.create(avatar, title.c_str(), {560, 680}, {480, 540},
-        chat ? chat->destination() : std::nullopt);
-    if (chat) chat->cancelMicrophone();
+    settingsUi.create(avatar, title.c_str(), {660, 620}, {540, 480});
     unregisterHotkeys();
     settingsDraft = settings;
-    if (chat) {
-        dshModelCatalog = availableAgentModels("dsh");
-        codexModelCatalog = availableAgentModels("codex");
-        providerSaved = loadChatProviderSettings(profile);
-        providerDraft = providerSaved;
-        const auto& catalog = providerDraft.provider == "codex" ? codexModelCatalog : dshModelCatalog;
-        const auto& curModel = providerDraft.modelFor(providerDraft.provider);
-        providerCustomModel = std::none_of(catalog.begin(), catalog.end(),
-            [&](const auto& m) { return m.id == curModel; });
-    }
     settingsError.clear();
     voiceStatus.clear();
     voiceSearch.clear();
@@ -198,6 +206,7 @@ void DesktopPlayback::showSettings()
     }
     shortcutCapture = Shortcut::none;
     settingsDialog = settingsUi.handle();
+    agent.setSettingsOpen(true);
     settingsUi.show();
 }
 
@@ -207,6 +216,7 @@ void DesktopPlayback::closeSettings()
     if (speech) speech->stopPreview();
     settingsUi.hide();
     settingsDialog = nullptr;
+    agent.setSettingsOpen(false);
     registerHotkeys();
 }
 
@@ -224,7 +234,11 @@ void DesktopPlayback::drawSettings()
             if (capturing) shortcutCapture = Shortcut::none;
             else if (!ImGui::GetIO().WantTextInput) cancel = true;
         } else if (capturing) {
-            if (const auto key = pressedHotkey()) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+                (shortcutCapture == Shortcut::menu ? settingsDraft.menu : settingsDraft.voice) = Hotkey::unbound();
+                shortcutCapture = Shortcut::none;
+                settingsError.clear();
+            } else if (const auto key = pressedHotkey()) {
                 (shortcutCapture == Shortcut::menu ? settingsDraft.menu : settingsDraft.voice) = *key;
                 shortcutCapture = Shortcut::none;
                 settingsError.clear();
@@ -236,8 +250,13 @@ void DesktopPlayback::drawSettings()
         ImGui::PopFont();
         ImGui::Spacing();
 
+        const auto requestedTab = std::exchange(pendingSettingsTab, std::nullopt);
+        const auto tabFlags = [&](SettingsTab tab) -> ImGuiTabItemFlags {
+            return (requestedTab && *requestedTab == tab) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        };
+
         if (ImGui::BeginTabBar("##settingsTabs")) {
-            if (ImGui::BeginTabItem("常规与窗口")) {
+            if (ImGui::BeginTabItem("常规与窗口", nullptr, tabFlags(SettingsTab::general))) {
                 if (ImGui::BeginChild("##generalSettings", {0, -ImGui::GetFrameHeightWithSpacing()},
                         ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
                     ImGui::SetNextItemWidth(173 * scale);
@@ -257,75 +276,31 @@ void DesktopPlayback::drawSettings()
                     ImGui::SameLine();
                     ImGui::TextDisabled("15–240");
                     ImGui::Checkbox("显示帧率", &settingsDraft.showFps);
-                    if (chat) {
-                        ImGui::Spacing();
-                        ImGui::Separator();
-                        ImGui::Spacing();
-                        ImGui::TextUnformatted("聊天与语音（通过 dsh / Codex Agent 接入）");
-                        ImGui::Checkbox("聊天功能", &settingsDraft.chatEnabled);
-                        ImGui::Indent(20 * scale);
-                        ImGui::BeginDisabled(!settingsDraft.chatEnabled);
-                        ImGui::Checkbox("语音输入（麦克风转写）", &settingsDraft.voiceInputEnabled);
-                        const std::string replyLabel = std::string(character.displayNameUtf8) + "语音回复（TTS 朗读）";
-                        ImGui::Checkbox(replyLabel.c_str(), &settingsDraft.voiceReplyEnabled);
-                        ImGui::EndDisabled();
-                        ImGui::Unindent(20 * scale);
 
-                        ImGui::Spacing();
-                        int providerIdx = providerDraft.provider == "codex" ? 1 : 0;
-                        ImGui::SetNextItemWidth(250 * scale);
-                        if (ImGui::Combo("AI Agent 后端", &providerIdx, agentProviderLabels.data(), int(agentProviderLabels.size()))) {
-                            providerDraft.provider = agentProviderIds.at(std::size_t(providerIdx));
-                            const auto& cat = providerDraft.provider == "codex" ? codexModelCatalog : dshModelCatalog;
-                            const auto& cur = providerDraft.modelFor(providerDraft.provider);
-                            providerCustomModel = std::none_of(cat.begin(), cat.end(),
-                                [&](const auto& m) { return m.id == cur; });
-                            settingsError.clear();
-                        }
-                        {
-                            const auto& cat = providerDraft.provider == "codex" ? codexModelCatalog : dshModelCatalog;
-                            std::string& curModel = providerDraft.modelFor(providerDraft.provider);
-                            auto found = std::find_if(cat.begin(), cat.end(), [&](const auto& m) { return m.id == curModel; });
-                            const std::string preview = (!providerCustomModel && found != cat.end())
-                                ? found->label
-                                : (curModel.empty() ? std::string("自定义模型…") : ("自定义 (" + curModel + ")"));
-                            ImGui::SetNextItemWidth(250 * scale);
-                            if (ImGui::BeginCombo("模型", preview.c_str())) {
-                                for (const auto& item : cat) {
-                                    const bool selected = !providerCustomModel && curModel == item.id;
-                                    if (ImGui::Selectable(item.label.c_str(), selected)) {
-                                        curModel = item.id;
-                                        providerCustomModel = false;
-                                        settingsError.clear();
-                                    }
-                                    if (selected) ImGui::SetItemDefaultFocus();
-                                }
-                                ImGui::Separator();
-                                if (ImGui::Selectable("自定义模型…", providerCustomModel)) providerCustomModel = true;
-                                ImGui::EndCombo();
-                            }
-                            if (providerCustomModel || found == cat.end()) {
-                                ImGui::SetNextItemWidth(250 * scale);
-                                ImGui::InputTextWithHint("自定义模型 ID",
-                                    providerDraft.provider == "codex" ? "例如 gpt-6.2-sol" : "例如 deepseek-flash",
-                                    &curModel);
-                            }
-                        }
-                    }
                     ImGui::Spacing();
                     ImGui::Separator();
                     ImGui::Spacing();
                     ImGui::TextUnformatted("快捷键");
-                    const auto shortcut = [&](const char* label, Shortcut type, Hotkey binding) {
+                    const auto shortcut = [&](const char* label, Shortcut type, Hotkey& binding) {
+                        ImGui::PushID(label);
                         const auto caption = (shortcutCapture == type ? std::string("请按组合键…") : hotkeyLabel(binding)) +
-                            "###" + label;
+                            "###bind";
                         if (ImGui::Button(caption.c_str(), {173 * scale, 0})) shortcutCapture = type;
                         ImGui::SameLine();
+                        ImGui::BeginDisabled(binding.empty());
+                        if (ImGui::Button("删除绑定")) {
+                            binding = Hotkey::unbound();
+                            if (shortcutCapture == type) shortcutCapture = Shortcut::none;
+                            settingsError.clear();
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
                         ImGui::TextUnformatted(label);
+                        ImGui::PopID();
                     };
                     shortcut("打开桌宠菜单", Shortcut::menu, settingsDraft.menu);
-                    shortcut("开始或结束录音", Shortcut::voice, settingsDraft.voice);
-                    if (shortcutCapture != Shortcut::none) ImGui::TextDisabled("Esc 取消录入");
+                    shortcut("打开语音聊天或暂停麦克风", Shortcut::voice, settingsDraft.voice);
+                    if (shortcutCapture != Shortcut::none) ImGui::TextDisabled("按组合键录入 · Backspace/Delete 清除 · Esc 取消");
                     if (!settingsError.empty()) {
                         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.98f, .65f, .75f, 1));
                         ImGui::TextWrapped("%s", settingsError.c_str());
@@ -336,7 +311,7 @@ void DesktopPlayback::drawSettings()
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("事件语音")) {
+            if (ImGui::BeginTabItem("事件语音", nullptr, tabFlags(SettingsTab::voice))) {
                 if (ImGui::BeginChild("##voiceSettings", {0, -ImGui::GetFrameHeightWithSpacing()},
                         ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
                     if (!speech || !voiceDraftLoaded) {
@@ -411,7 +386,6 @@ void DesktopPlayback::drawSettings()
                         ImGui::Separator();
                         ImGui::Spacing();
 
-                        // Trigger selector combo + per-trigger settings
                         voiceTriggerIndex = std::clamp(voiceTriggerIndex, 0, int(triggerLabels.size()) - 1);
                         auto& activeTrig = voiceDraft.triggers[std::size_t(voiceTriggerIndex)];
                         const std::string comboPreview = std::string(triggerLabels[std::size_t(voiceTriggerIndex)]) +
@@ -487,6 +461,76 @@ void DesktopPlayback::drawSettings()
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
+
+            const std::string agentTabLabel = (settings.agentEnabled && agent.hasPendingAttention())
+                ? "● Agent###agentTab"
+                : "Agent###agentTab";
+            if (ImGui::BeginTabItem(agentTabLabel.c_str(), nullptr, tabFlags(SettingsTab::agent))) {
+                if (settings.agentEnabled && !agentTabPrepared) {
+                    agent.prepareActivityTab();
+                    agentTabPrepared = true;
+                }
+                if (ImGui::BeginChild("##agentTabChild", {0, -ImGui::GetFrameHeightWithSpacing()},
+                        ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
+                    ImGui::Checkbox("启用 Agent 交互（显示底部胶囊）", &settingsDraft.agentEnabled);
+                    if (!settingsDraft.agentEnabled) {
+                        ImGui::TextDisabled("关闭后将隐藏底部胶囊并停止后台 Agent 进程，适合未安装 Agent 的纯 3D 桌宠模式（点「应用」生效）。");
+                    }
+                    ImGui::Separator();
+                    ImGui::Spacing();
+
+                    if (!settings.agentEnabled) {
+                        if (settingsDraft.agentEnabled) {
+                            ImGui::TextDisabled("点击右下角「应用」后启用 Agent 对话、语音、任务与长期记忆功能。");
+                        } else {
+                            ImGui::TextDisabled("当前处于纯桌宠模式。勾选上方「启用 Agent 交互」并点「应用」即可使用对话、语音、任务与长期记忆功能。");
+                        }
+                    } else {
+                        ImGui::BeginDisabled(!settingsDraft.agentEnabled);
+                        if (ImGui::BeginTabBar("##agentSubTabs")) {
+                            if (ImGui::BeginTabItem("会话与配置")) {
+                                ImGui::Spacing();
+                                int personaIdx = personaModeIndex(settingsDraft.workspacePersonaMode);
+                                ImGui::SetNextItemWidth(175 * scale);
+                                if (ImGui::Combo("工作人设", &personaIdx, personaModeLabels.data(), int(personaModeLabels.size()))) {
+                                    settingsDraft.workspacePersonaMode = personaModeIds[std::size_t(personaIdx)];
+                                }
+                                ImGui::SameLine();
+                                {
+                                    static constexpr std::array<const char*, 2> voiceSendLabels{
+                                        "直接发送",
+                                        "手动修改后发送",
+                                    };
+                                    int sendIdx = agent.voiceManualMode() ? 1 : 0;
+                                    ImGui::SetNextItemWidth(155 * scale);
+                                    if (ImGui::Combo("语音发送", &sendIdx, voiceSendLabels.data(), int(voiceSendLabels.size()))) {
+                                        agent.setVoiceManualMode(sendIdx == 1);
+                                    }
+                                }
+                                ImGui::Checkbox("语音短口令直通（坐下/换装即时响应）", &settingsDraft.fastVoiceCommands);
+                                ImGui::Separator();
+                                ImGui::Spacing();
+                                agent.drawActivityTab(scale);
+                                ImGui::EndTabItem();
+                            }
+                            if (ImGui::BeginTabItem("后端配置")) {
+                                ImGui::Spacing();
+                                agent.drawBackendsTab(scale);
+                                ImGui::EndTabItem();
+                            }
+                            if (ImGui::BeginTabItem("长期记忆")) {
+                                ImGui::Spacing();
+                                agent.drawMemoryTab(scale);
+                                ImGui::EndTabItem();
+                            }
+                            ImGui::EndTabBar();
+                        }
+                        ImGui::EndDisabled();
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
 
@@ -496,7 +540,7 @@ void DesktopPlayback::drawSettings()
         ImGui::BeginDisabled(shortcutCapture != Shortcut::none);
         apply = primaryButton("应用", 84 * scale);
         ImGui::EndDisabled();
-    }, chat ? chat->destination() : std::nullopt);
+    });
     if (cancel) closeSettings();
     else if (apply) applySettings();
 }
