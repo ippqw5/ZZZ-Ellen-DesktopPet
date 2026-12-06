@@ -37,7 +37,7 @@ struct DesktopSettings {
     static constexpr float maxAvatarScale = 1.5f;
 
     bool topmost = true, clickThrough = false;
-    Hotkey menu, voice;
+    Hotkey menu, voice, clickThroughHotkey;
     std::size_t outfit = 0;
     int frameRateLimit = 30;
     float avatarScale = 1.f;
@@ -46,6 +46,7 @@ struct DesktopSettings {
     bool agentEnabled = true;
     std::string workspacePersonaMode = "light"; // "off" | "light" | "full"
     bool fastVoiceCommands = true;
+    bool allowScreenCapture = true;
 };
 
 DesktopSettings loadDesktopSettings(const CharacterSpec& character, const ProfilePaths& profile);

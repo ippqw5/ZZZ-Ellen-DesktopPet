@@ -161,17 +161,22 @@ LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             const auto event = LOWORD(lparam);
             if (event == WM_CONTEXTMENU || event == NIN_SELECT || event == NIN_KEYSELECT)
                 playback->menu(POINT{GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam)}, true);
-        } else if (message == WM_HOTKEY && !playback->settings.clickThrough && !playback->settingsDialog) {
+        } else if (message == WM_HOTKEY && !playback->settingsDialog) {
             const auto matches = [&](Hotkey key) {
                 return LOWORD(lparam) == key.modifiers && HIWORD(lparam) == key.key;
             };
-            if (wparam == menuHotkeyId && playback->hotkeyRegistered && matches(playback->settings.menu)) {
+            if (wparam == menuHotkeyId && !playback->settings.clickThrough &&
+                playback->hotkeyRegistered && matches(playback->settings.menu)) {
                 if (playback->menuOpen) EndMenu();
                 else playback->menu();
             } else if (wparam == voiceHotkeyId && playback->voiceHotkeyRegistered &&
                 playback->settings.agentEnabled && matches(playback->settings.voice)) {
                 if (playback->menuOpen) EndMenu();
                 playback->agent.useVoice();
+            } else if (wparam == clickThroughHotkeyId && playback->clickThroughHotkeyRegistered &&
+                matches(playback->settings.clickThroughHotkey)) {
+                if (playback->menuOpen) EndMenu();
+                playback->select(toggleClickThrough, true);
             }
         } else return DefWindowProcW(window, message, wparam, lparam);
     } catch (...) {

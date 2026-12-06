@@ -224,16 +224,14 @@ cmake --install build --config Release --prefix out/runtime
 
 ## 通用 Agent 文字、语音与活动
 
-艾莲下方提供极简悬浮胶囊：
+艾莲下方提供常驻的极简七槽统一悬浮胶囊 `[ 麦克风 | 声波球 | 扬声器 | 输入栏 | 切换后端 | 历史会话 | 齿轮 ]`：
 
-- **收起态** `[ Chat | 齿轮 ]`：点击 **Chat** 展开统一聊天胶囊，点击 **齿轮** 直达「设置 → Agent」面板（可在其中关闭「启用 Agent 交互」进入纯 3D 桌宠模式）。
-- **展开态** `[ 麦克风 | 声波球 | 扬声器 | 输入栏 | 切换后端 | 历史会话 ]`：
-  - 点击 **麦克风** 或按全局语音快捷键开启/暂停收音；点击 **声波球** 收起胶囊；点击 **扬声器** 开关语音朗读；点击 **输入栏** 展开/收起底部单行输入框（支持手打与语音转写修改后发送）。
-  - 点击各家专属品牌图标（**Codex / DSH / Antigravity / 自定义 ACP**）直接热切换 Agent 后端；点击 **历史会话** 浏览所有后端的历史记录（右端标注所属后端），点选即自动同步对应后端并无缝续聊。
+- 点击 **麦克风**（或按全局语音快捷键 / 点击声波球）随时开启或暂停收音；点击 **扬声器** 开关语音朗读；点击 **输入栏** 展开/收起底部单行输入框（支持手打与语音转写修改后发送）。
+- 点击各家专属品牌图标（**Codex / DSH / Antigravity / 自定义 ACP**）直接热切换 Agent 后端；点击 **历史会话** 浏览所有后端的历史记录（右端标注所属后端），点选即自动同步对应后端并无缝续聊；点击 **齿轮** 直达设置面板（可在「设置 → Agent」中关闭「启用 Agent 交互」进入纯 3D 桌宠模式）。
 
-设置窗口整合为 **常规与窗口 / 事件语音 / Agent** 三个标签页，其中 **Agent** 下包含 **会话与配置 / 后端配置 / 长期记忆** 三个子页：可在「后端配置」中自动检测本机已安装的 Codex / DSH / Antigravity 并一键添加、动态拉取可用模型与思考强度、调整各家原生权限模式，修改均持久化写入 `chat/agents.json` 并即时热生效。外部 Codex 会话状态同步见 [`tools/hooks/codex_status_hook.py`](tools/hooks/codex_status_hook.py) 与 [`tools/hooks/codex_hooks.example.json`](tools/hooks/codex_hooks.example.json)。
+设置窗口整合为 **常规与窗口 / 事件语音 / Agent / 性能监控** 四个标签页，其中 **Agent** 下包含 **会话与配置 / 后端配置 / 长期记忆** 三个子页：可在「会话与配置」中热调语音转写模型（`small` / `medium` / `large-v3-turbo` / `large-v3`）、CUDA/CPU 设备、Beam 精度与热词，并重命名历史会话；在「性能监控」中实时查看 3D 帧率曲线、显存/内存占用，并一键预热或释放 STT/TTS 显存；在「后端配置」中自动检测本机已安装的 Codex / DSH / Antigravity 并一键添加、动态拉取可用模型与思考强度、调整各家原生权限模式，修改均持久化写入 `chat/agents.json` 并即时热生效。外部 Codex 会话状态同步见 [`tools/hooks/codex_status_hook.py`](tools/hooks/codex_status_hook.py) 与 [`tools/hooks/codex_hooks.example.json`](tools/hooks/codex_hooks.example.json)。
 
-Ellen 进程内启动仅监听 `127.0.0.1` 随机端口的本地服务（令牌写入便携配置目录与 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen\runtime.json`），并通过 [`tools/ellen_mcp.py`](tools/ellen_mcp.py) 向支持的 Agent 暴露 `ellen_set_pose`、`ellen_set_outfit`、`ellen_speak`、`ellen_memory_save`、`ellen_memory_forget` 五个 MCP 工具。
+Ellen 进程内启动仅监听 `127.0.0.1` 随机端口的本地服务（令牌写入便携配置目录与 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen\runtime.json`），并通过 [`tools/ellen_mcp.py`](tools/ellen_mcp.py) 向支持的 Agent 暴露 `ellen_set_pose`、`ellen_set_outfit`、`ellen_speak`、`ellen_memory_save`、`ellen_memory_forget`、`ellen_capture_screen` 六个 MCP 工具（截屏权限可在「设置 → Agent」中随时开关）。
 
 ### 语音朗读（TTS）
 

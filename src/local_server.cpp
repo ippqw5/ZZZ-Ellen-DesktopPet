@@ -4,14 +4,17 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <dwmapi.h>
 #include <shlobj.h>
 #include <wincrypt.h>
 
 #include <json.hpp>
+#include <stb_image_write.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <ctime>
@@ -199,6 +202,242 @@ Json serializeMemory(const std::vector<MemoryItem>& items)
         });
     }
     return {{"version", 2}, {"items", std::move(arr)}};
+}
+
+bool isUsableExternalWindow(HWND hwnd, DWORD selfPid)
+{
+    if (!hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0 || pid == selfPid) return false;
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (exStyle & WS_EX_TOOLWINDOW) return false;
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    RECT rc{};
+    if (!GetWindowRect(hwnd, &rc)) return false;
+    if ((rc.right - rc.left) < 48 || (rc.bottom - rc.top) < 48) return false;
+    wchar_t className[64]{};
+    if (GetClassNameW(hwnd, className, 64) > 0) {
+        if (wcscmp(className, L"Progman") == 0 || wcscmp(className, L"WorkerW") == 0 ||
+            wcscmp(className, L"Shell_TrayWnd") == 0 || wcscmp(className, L"Shell_SecondaryTrayWnd") == 0)
+            return false;
+    }
+    return true;
+}
+
+HWND findActiveExternalWindow()
+{
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND fg = GetForegroundWindow();
+    if (isUsableExternalWindow(fg, selfPid)) return fg;
+    for (HWND cur = GetTopWindow(nullptr); cur != nullptr; cur = GetWindow(cur, GW_HWNDNEXT)) {
+        if (isUsableExternalWindow(cur, selfPid)) return cur;
+    }
+    return nullptr;
+}
+
+std::string windowTitleUtf8(HWND hwnd)
+{
+    if (!hwnd) return {};
+    const int len = GetWindowTextLengthW(hwnd);
+    if (len <= 0) return {};
+    std::wstring buf(std::size_t(len) + 1, L'\0');
+    const int copied = GetWindowTextW(hwnd, buf.data(), len + 1);
+    if (copied <= 0) return {};
+    buf.resize(std::size_t(copied));
+    return utf8(buf);
+}
+
+void cleanupOldCaptures(const fs::path& dir, std::size_t keepCount)
+{
+    std::error_code ec;
+    std::vector<std::pair<fs::file_time_type, fs::path>> files;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        if (lowerAscii(utf8(entry.path().extension().native())) != ".png") continue;
+        files.emplace_back(entry.last_write_time(ec), entry.path());
+    }
+    if (files.size() <= keepCount) return;
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (std::size_t i = keepCount; i < files.size(); ++i) {
+        fs::remove(files[i].second, ec);
+    }
+}
+
+Json captureDesktopScreen(std::string_view requestedTarget, int maxWidth)
+{
+    std::string target = lowerAscii(trimWhitespace(requestedTarget));
+    if (target != "active_window" && target != "virtual") target = "screen";
+    maxWidth = std::clamp(maxWidth, 320, 2560);
+
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vw <= 0 || vh <= 0) throw std::runtime_error("Desktop screen dimensions unavailable");
+    const RECT virtualRect{vx, vy, vx + vw, vy + vh};
+
+    HWND activeHwnd = findActiveExternalWindow();
+    const std::string activeTitle = windowTitleUtf8(activeHwnd);
+
+    RECT captureRect = virtualRect;
+    if (target == "active_window" && activeHwnd) {
+        RECT winRect{};
+        if (FAILED(DwmGetWindowAttribute(activeHwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &winRect, sizeof(winRect)))) {
+            GetWindowRect(activeHwnd, &winRect);
+        }
+        RECT clipped{};
+        if (IntersectRect(&clipped, &winRect, &virtualRect) &&
+            (clipped.right - clipped.left) >= 48 && (clipped.bottom - clipped.top) >= 48) {
+            captureRect = clipped;
+        } else {
+            target = "screen";
+        }
+    }
+    if (target == "screen") {
+        HMONITOR mon = activeHwnd
+            ? MonitorFromWindow(activeHwnd, MONITOR_DEFAULTTONEAREST)
+            : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (mon && GetMonitorInfoW(mon, &mi) &&
+            (mi.rcMonitor.right - mi.rcMonitor.left) > 0 && (mi.rcMonitor.bottom - mi.rcMonitor.top) > 0) {
+            captureRect = mi.rcMonitor;
+        }
+    }
+
+    const int srcW = captureRect.right - captureRect.left;
+    const int srcH = captureRect.bottom - captureRect.top;
+    if (srcW <= 0 || srcH <= 0) throw std::runtime_error("Invalid screen capture rectangle");
+
+    int dstW = srcW;
+    int dstH = srcH;
+    if (srcW > maxWidth) {
+        dstW = maxWidth;
+        dstH = std::max(1, int(std::lround(double(srcH) * double(dstW) / double(srcW))));
+    }
+
+    struct DibHolder {
+        HDC dc = nullptr;
+        HBITMAP bmp = nullptr;
+        HGDIOBJ prev = nullptr;
+        void* bits = nullptr;
+        ~DibHolder() {
+            if (dc && prev) SelectObject(dc, prev);
+            if (bmp) DeleteObject(bmp);
+            if (dc) DeleteDC(dc);
+        }
+    };
+
+    auto createDib = [](HDC refDc, int w, int h, DibHolder& out) -> bool {
+        out.dc = CreateCompatibleDC(refDc);
+        if (!out.dc) return false;
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h; // top-down
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        out.bmp = CreateDIBSection(refDc, &bmi, DIB_RGB_COLORS, &out.bits, nullptr, 0);
+        if (!out.bmp || !out.bits) return false;
+        out.prev = SelectObject(out.dc, out.bmp);
+        return out.prev != nullptr;
+    };
+
+    HDC screenDc = GetDC(nullptr);
+    if (!screenDc) throw std::runtime_error("Failed to acquire desktop DC");
+
+    DibHolder srcDib;
+    DibHolder dstDib;
+    const void* finalBits = nullptr;
+    bool bltOk = false;
+    DWORD lastErr = 0;
+    if (createDib(screenDc, srcW, srcH, srcDib)) {
+        SetLastError(0);
+        bltOk = BitBlt(srcDib.dc, 0, 0, srcW, srcH, screenDc, captureRect.left, captureRect.top,
+            SRCCOPY | CAPTUREBLT) != FALSE;
+        if (!bltOk) {
+            SetLastError(0);
+            bltOk = BitBlt(srcDib.dc, 0, 0, srcW, srcH, screenDc, captureRect.left, captureRect.top,
+                SRCCOPY) != FALSE;
+        }
+        if (!bltOk) lastErr = GetLastError();
+        if (bltOk) {
+            if (dstW != srcW || dstH != srcH) {
+                if (createDib(screenDc, dstW, dstH, dstDib)) {
+                    SetStretchBltMode(dstDib.dc, HALFTONE);
+                    SetBrushOrgEx(dstDib.dc, 0, 0, nullptr);
+                    SetLastError(0);
+                    bltOk = StretchBlt(dstDib.dc, 0, 0, dstW, dstH, srcDib.dc, 0, 0, srcW, srcH, SRCCOPY) != FALSE;
+                    if (!bltOk) lastErr = GetLastError();
+                    finalBits = dstDib.bits;
+                } else {
+                    lastErr = GetLastError();
+                    bltOk = false;
+                }
+            } else {
+                finalBits = srcDib.bits;
+            }
+        }
+        if (bltOk) GdiFlush();
+    } else {
+        lastErr = GetLastError();
+    }
+    ReleaseDC(nullptr, screenDc);
+
+    if (!bltOk || !finalBits) {
+        throw std::runtime_error("Win32 screen BitBlt capture failed (err=" + std::to_string(lastErr) +
+            "; screen may be locked or running on a non-interactive desktop)");
+    }
+
+    std::vector<std::uint8_t> rgb(std::size_t(dstW) * std::size_t(dstH) * 3u);
+    const auto* bgra = static_cast<const std::uint8_t*>(finalBits);
+    const std::size_t pixelCount = std::size_t(dstW) * std::size_t(dstH);
+    for (std::size_t i = 0; i < pixelCount; ++i) {
+        rgb[i * 3 + 0] = bgra[i * 4 + 2];
+        rgb[i * 3 + 1] = bgra[i * 4 + 1];
+        rgb[i * 3 + 2] = bgra[i * 4 + 0];
+    }
+
+    std::vector<std::uint8_t> png;
+    png.reserve(pixelCount / 2);
+    auto writeCallback = [](void* context, void* data, int size) {
+        if (!context || !data || size <= 0) return;
+        auto* out = static_cast<std::vector<std::uint8_t>*>(context);
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        out->insert(out->end(), bytes, bytes + size);
+    };
+    if (!stbi_write_png_to_func(writeCallback, &png, dstW, dstH, 3, rgb.data(), dstW * 3) || png.empty()) {
+        throw std::runtime_error("Failed to encode screen capture PNG");
+    }
+
+    std::error_code ec;
+    const fs::path captureDir = fs::temp_directory_path(ec) / "zzz-ellen-screen-captures";
+    if (ec) throw std::runtime_error("Failed to resolve temp directory for screen capture");
+    fs::create_directories(captureDir, ec);
+    const fs::path outPath = captureDir / ("screen_" + std::to_string(unixMillisNow()) + ".png");
+    {
+        std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+        if (!out) throw std::runtime_error("Failed to write screen capture PNG");
+    }
+    cleanupOldCaptures(captureDir, 5);
+
+    return {
+        {"ok", true},
+        {"path", utf8(outPath.native())},
+        {"mimeType", "image/png"},
+        {"width", dstW},
+        {"height", dstH},
+        {"sourceWidth", srcW},
+        {"sourceHeight", srcH},
+        {"bytes", png.size()},
+        {"target", target},
+        {"activeWindow", activeTitle},
+    };
 }
 
 } // namespace
@@ -554,6 +793,35 @@ void LocalServer::handleClient(std::uintptr_t clientSocket)
             }
             return;
         }
+    }
+
+    if (method == "POST" && path == "/v1/screen/capture") {
+        if (!screenCaptureAllowed_.load(std::memory_order_acquire)) {
+            sendHttpResponse(sock, 403, "Forbidden", {
+                {"ok", false},
+                {"error", "用户在艾莲桌宠设置中关闭了截屏看屏幕权限（设置 → Agent → 允许 Agent 截屏看屏幕）。"},
+            });
+            return;
+        }
+        std::string target = "screen";
+        int maxWidth = 1600;
+        if (!body.empty()) {
+            const auto doc = Json::parse(body, nullptr, false);
+            if (doc.is_object()) {
+                if (doc.contains("target") && doc["target"].is_string()) {
+                    target = doc["target"].get<std::string>();
+                }
+                if (doc.contains("maxWidth") && doc["maxWidth"].is_number_integer()) {
+                    maxWidth = doc["maxWidth"].get<int>();
+                }
+            }
+        }
+        try {
+            sendHttpResponse(sock, 200, "OK", captureDesktopScreen(target, maxWidth));
+        } catch (const std::exception& e) {
+            sendHttpResponse(sock, 500, "Internal Server Error", {{"ok", false}, {"error", e.what()}});
+        }
+        return;
     }
 
     sendHttpResponse(sock, 404, "Not Found", {{"ok", false}, {"error", "Not found"}});

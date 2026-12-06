@@ -173,6 +173,7 @@ DesktopSettings loadDesktopSettings(const CharacterSpec& character, const Profil
     result.agentEnabled = window.value("agentEnabled", true);
     result.workspacePersonaMode = normalizeWorkspacePersonaMode(window.value("workspacePersonaMode", std::string{"light"}));
     result.fastVoiceCommands = window.value("fastVoiceCommands", true);
+    result.allowScreenCapture = window.value("allowScreenCapture", true);
     result.outfit = decodeOutfit(character, window);
     const auto limit = window.find("frameRateLimit");
     if (limit != window.end() && limit->is_number_integer() &&
@@ -189,6 +190,7 @@ DesktopSettings loadDesktopSettings(const CharacterSpec& character, const Profil
     const auto hotkeys = readObject(hotkeyPath);
     result.menu = decode(hotkeys.value("menu", Json{}), result.menu);
     result.voice = decode(hotkeys.value("voice", Json{}), result.voice);
+    result.clickThroughHotkey = decode(hotkeys.value("mousePassthrough", Json{}), result.clickThroughHotkey);
     return result;
 }
 
@@ -202,13 +204,15 @@ void saveWindowSettings(const CharacterSpec& character, const ProfilePaths& prof
          {"avatarPerspective", settings.avatarPerspective},
          {"agentEnabled", settings.agentEnabled},
          {"workspacePersonaMode", normalizeWorkspacePersonaMode(settings.workspacePersonaMode)},
-         {"fastVoiceCommands", settings.fastVoiceCommands}});
+         {"fastVoiceCommands", settings.fastVoiceCommands},
+         {"allowScreenCapture", settings.allowScreenCapture}});
 }
 
 void saveHotkeys(const ProfilePaths& profile, const DesktopSettings& settings)
 {
     if (!profile.native.empty()) saveObject(profile.native / hotkeyFile,
-        {{"menu", encode(settings.menu)}, {"voice", encode(settings.voice)}});
+        {{"menu", encode(settings.menu)}, {"voice", encode(settings.voice)},
+         {"mousePassthrough", encode(settings.clickThroughHotkey)}});
 }
 
 } // namespace zzz

@@ -43,7 +43,10 @@ SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]+|\.(?=\s|$)|…{2,}")
 FENCED_CODE = re.compile(r"```[\s\S]*?```|```[\s\S]*$")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://|file://)[^)]+\)")
-RAW_URL = re.compile(r"https?://[^\s）)\]>]+")
+UNCLOSED_MD_LINK = re.compile(r"\[[^\]]*(?:\]\([^)]*)?$")
+RAW_URL = re.compile(r"(?:https?://|file://)[^\s）)\]>]+")
+ABS_WIN_PATH = re.compile(r"(?i)(?:/?[A-Z]:[\\/][^\s\"'）)\]>`]+)")
+LINE_ANCHOR = re.compile(r"#L\d+(?:-L?\d+)?")
 MD_DECOR = re.compile(r"(?:^|\n)\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*)")
 MD_EMPH = re.compile(r"(\*\*|__|\*|~~)")
 
@@ -69,9 +72,10 @@ COMPANION_MCP_RULES = """
 4. 你已挂载 `ellen_pet` MCP 工具：
    - 当用户明确要求你坐下、站起来、切换动作或恢复自动轮播时，调用 `ellen_set_pose`。
    - 当用户明确要求换校服或女仆装时，调用 `ellen_set_outfit`。
+   - 当用户让你看屏幕、看看当前画面/界面/报错，或问你“能不能看到我的屏幕”并希望你查看时，直接调用 `ellen_capture_screen` 截屏查看（若返回的不是内联图片，可用读文件工具查看返回 JSON 中的 `path` 截图文件）；不要未调用就直接说看不到屏幕。若返回权限被关闭，再温和提醒用户在「设置 → Agent」中勾选允许截屏。
    - 当用户明确表达长期偏好、称呼、习惯或要求记住某事时，调用 `ellen_memory_save`（使用简短准确的 key 和 value）。
    - 当用户要求忘掉或删除某项记忆时，调用 `ellen_memory_forget`。
-   - 若用户没有要求切换动作/服装，不要主动调用 pose/outfit 工具。
+   - 若用户没有要求切换动作/服装或看屏幕，不要主动调用 pose/outfit/capture_screen 工具。
    - 不要输出 `[act: ...]` 或 `[mem: ...]` 文本标签，始终使用上面的 MCP 工具。
 """
 
@@ -85,12 +89,14 @@ COMPANION_FALLBACK_RULES = """
 WORKSPACE_LIGHT_RULES = """
 你正在桌面宠物「艾莲·乔」的工作模式中协助用户处理代码或工程任务。
 - 技术分析、代码修改、命令执行和结论必须保持完全严谨、准确、专业，不要因为人设省略技术细节。
-- 对外汇报结果或简短回复时，可保持艾莲简短干练、自然口语化的轻微口吻（不要啰嗦或角色扮演跑偏）。
-- 如果用户要求在完成任务后控制桌宠（如坐下休息、换装、语音提醒）或记住/忘掉长期偏好，直接调用已挂载的 `ellen_pet` MCP 工具（`ellen_set_pose`、`ellen_set_outfit`、`ellen_speak`、`ellen_memory_save`、`ellen_memory_forget`）。
+- 对外汇报结果或简短回复时，可保持艾莲简短干练、自然口语化的轻微口吻（不要啰嗦或角色扮演跑偏），回复开头先用 1–2 句自然中文概括结论，方便桌面气泡展示与语音播报。
+- 当前界面为纯文本日志与桌面气泡，请不要输出 `[文件名](file:///...)` 形式的 Markdown 文件链接；提及文件直接写简洁相对路径（如 `src/profile.h`）即可。
+- 如果用户要求在完成任务后控制桌宠（如坐下休息、换装、语音提醒）或记住/忘掉长期偏好，直接调用已挂载的 `ellen_pet` MCP 工具（`ellen_set_pose`、`ellen_set_outfit`、`ellen_speak`、`ellen_memory_save`、`ellen_memory_forget`、`ellen_capture_screen`）。
+- 如果用户让你看屏幕、排查界面问题或询问屏幕上显示的内容，直接调用 `ellen_capture_screen` 截屏查看（若客户端未直接渲染内联图片，可读取返回的 `path` PNG 文件），不要直接拒绝说看不到屏幕。
 """
 
 WORKSPACE_OFF_MCP_RULES = """
-你正在协助用户处理工程任务。如果用户明确要求控制 Ellen 桌宠动作/服装/语音或读写长期记忆，可调用已挂载的 `ellen_pet` MCP 工具。
+你正在协助用户处理工程任务。当前界面为纯文本日志与桌面气泡，请不要输出 `[文件名](file:///...)` 形式的 Markdown 文件链接，提及文件时直接写简洁相对路径即可。如果用户明确要求控制 Ellen 桌宠动作/服装/语音、查看当前桌面屏幕画面或读写长期记忆，可调用已挂载的 `ellen_pet` MCP 工具（包含 `ellen_capture_screen`）。
 """
 
 
@@ -154,12 +160,20 @@ def strip_reply_tags(raw: str, finished: bool = False) -> tuple[str, str]:
     return emotion, visible.strip()
 
 
+def _shorten_abs_path(match: re.Match[str]) -> str:
+    raw = LINE_ANCHOR.sub("", match.group(0)).rstrip(".,;:!?")
+    parts = [p for p in re.split(r"[\\/]+", raw) if p]
+    return parts[-1] if parts else ""
+
+
 def clean_for_speech(text: str) -> str:
     body = SOURCE_MARKER.split(text, maxsplit=1)[0].rstrip()
     has_code_block = "```" in body
     body = FENCED_CODE.sub(" ", body)
     body = MD_LINK.sub(r"\1", body)
     body = RAW_URL.sub("", body)
+    body = ABS_WIN_PATH.sub(_shorten_abs_path, body)
+    body = LINE_ANCHOR.sub("", body)
     body = INLINE_CODE.sub(r"\1", body)
     body = MD_DECOR.sub("\n", body)
     body = MD_EMPH.sub("", body)
@@ -168,6 +182,28 @@ def clean_for_speech(text: str) -> str:
     if has_code_block and not body:
         return "代码部分已经整理好了，可以直接在活动面板查看。"
     return body
+
+
+def clean_for_bubble(text: str) -> str:
+    body = SOURCE_MARKER.split(text, maxsplit=1)[0].rstrip()
+    body = FENCED_CODE.sub(" ", body)
+    body = MD_LINK.sub(r"\1", body)
+    body = RAW_URL.sub("", body)
+    body = ABS_WIN_PATH.sub(_shorten_abs_path, body)
+    body = LINE_ANCHOR.sub("", body)
+    body = INLINE_CODE.sub(r"\1", body)
+    body = MD_EMPH.sub("", body)
+
+    # Prefer the concise opening natural-language paragraph before technical bullet lists
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+    if paragraphs:
+        first = MD_DECOR.sub(" ", paragraphs[0]).strip()
+        first = re.sub(r"\s+", " ", first).strip()
+        if len(first) >= 12 and len(paragraphs) > 1:
+            return first.rstrip("：:")
+    cleaned = MD_DECOR.sub(" ", body)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or "处理完成了，可以在活动面板查看详情。"
 
 
 class SpeechFormatter:
@@ -187,7 +223,12 @@ class SpeechFormatter:
         if not finished and raw.count("```") % 2 == 1:
             return emotion, visible, []
 
-        spoken_body = clean_for_speech(visible)
+        stream_source = visible
+        if not finished:
+            # Hold back any incomplete trailing Markdown link "[label](file:///..." until ')' arrives
+            stream_source = UNCLOSED_MD_LINK.sub("", stream_source)
+
+        spoken_body = clean_for_speech(stream_source)
         chunks: list[tuple[str, str]] = []
         if self.emitted_chars >= self.max_spoken_chars:
             return emotion, visible, chunks
@@ -549,29 +590,59 @@ class SttWorker:
             self.worker.close()
         self.worker = None
 
-    def transcribe(self, wav_path: str) -> str:
+    def ensure_ready(self, on_status: Any = None, on_ready: Any = None) -> dict[str, Any]:
+        if self.worker and self.worker.alive():
+            meta = getattr(self, "_ready_meta", {})
+            if callable(on_ready) and isinstance(meta, dict) and meta:
+                on_ready(meta)
+            return meta if isinstance(meta, dict) else {}
+        self.close()
+        if callable(on_status):
+            on_status("正在加载/下载语音模型…")
+        python = self.config.get("pythonExecutable") or self.python_executable or sys.executable
+        bundled = Path(__file__).resolve().with_name("stt_server.py")
+        script = self.config.get("scriptPath") or bundled
+        command = [
+            python, script,
+            "--model", str(self.config.get("model") or "small"),
+            "--device", str(self.config.get("device") or "auto"),
+            "--compute-type", str(self.config.get("computeType") or "auto"),
+            "--beam-size", str(int(self.config.get("beamSize") or 5)),
+            "--language", str(self.config.get("language") or "zh"),
+        ]
+        if "initialPrompt" in self.config and self.config.get("initialPrompt") is not None:
+            command.extend(["--initial-prompt", str(self.config.get("initialPrompt"))])
+        if cache := self.config.get("downloadRoot"):
+            command.extend(["--download-root", cache])
+        self.worker = LineProcess(command, self.assets)
+        ready_line = self.worker.read(time.monotonic() + 300.0)
+        if not ready_line.startswith("READY"):
+            raise RuntimeError("语音识别服务启动失败。")
+        meta: dict[str, Any] = {}
+        payload = ready_line[5:].strip()
+        if payload:
+            try:
+                parsed = json.loads(payload)
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except Exception:
+                meta = {}
+        self._ready_meta = meta
+        if callable(on_ready):
+            on_ready(meta)
+        return meta
+
+    def transcribe(self, wav_path: str, on_status: Any = None, on_ready: Any = None) -> tuple[str, dict[str, Any]]:
         try:
-            if not self.worker or not self.worker.alive():
-                self.close()
-                python = self.config.get("pythonExecutable") or self.python_executable or sys.executable
-                bundled = Path(__file__).resolve().with_name("stt_server.py")
-                script = self.config.get("scriptPath") or bundled
-                command = [
-                    python, script,
-                    "--model", self.config.get("model") or "small",
-                    "--device", self.config.get("device") or "cpu",
-                    "--compute-type", self.config.get("computeType") or "int8",
-                ]
-                if cache := self.config.get("downloadRoot"):
-                    command.extend(["--download-root", cache])
-                self.worker = LineProcess(command, self.assets)
-                if self.worker.read(time.monotonic() + 120.0) != "READY":
-                    raise RuntimeError("语音识别服务启动失败。")
+            was_cold = not (self.worker and self.worker.alive())
+            self.ensure_ready(on_status=on_status, on_ready=(on_ready if was_cold else None))
+            if was_cold and callable(on_status):
+                on_status("正在转写")
             self.worker.send({"wavPath": wav_path})
             result = json.loads(self.worker.read(time.monotonic() + 60.0))
             if not result.get("ok"):
                 raise RuntimeError(result.get("error", "语音识别失败。"))
-            return str(result.get("text") or "").strip()
+            return str(result.get("text") or "").strip(), result
         except Exception:
             self.close()
             raise
@@ -585,10 +656,34 @@ def run_recognize_worker(native: Path, initial_cmd: dict[str, Any]) -> None:
     cfg = read_json(native / "chat" / "config.json", {})
     assets = Path(initial_cmd.get("assets") or ".")
     recognizer = SttWorker(assets, stt_cfg, str(cfg.get("pythonExecutable") or ""))
+
+    def emit_status(text: str) -> None:
+        emit_line("sttStatus", text=text)
+
+    def emit_ready(meta: dict[str, Any]) -> None:
+        emit_line("sttReady", **meta)
+
     try:
-        if wav := initial_cmd.get("wav"):
-            text = recognizer.transcribe(wav)
-            emit_line("transcript", id=initial_cmd.get("id", 0), text=text)
+        if initial_cmd.get("op") == "warmup":
+            try:
+                recognizer.ensure_ready(on_status=emit_status, on_ready=emit_ready)
+            except Exception as exc:
+                emit_line("transcriptError", id=initial_cmd.get("id", 0), text=str(exc))
+            if not initial_cmd.get("persistent", False):
+                return
+        elif wav := initial_cmd.get("wav"):
+            req_id = initial_cmd.get("id", 0)
+            try:
+                text, result = recognizer.transcribe(wav, on_status=emit_status, on_ready=emit_ready)
+                emit_line(
+                    "transcript",
+                    id=req_id,
+                    text=text,
+                    seconds=result.get("seconds", 0.0),
+                    ramMb=result.get("ramMb", 0.0),
+                )
+            except Exception as exc:
+                emit_line("transcriptError", id=req_id, text=str(exc))
             if not initial_cmd.get("persistent", False):
                 return
         else:
@@ -601,9 +696,21 @@ def run_recognize_worker(native: Path, initial_cmd: dict[str, Any]) -> None:
             if req.get("op") == "close":
                 break
             req_id = req.get("id", 0)
+            if req.get("op") == "warmup":
+                try:
+                    recognizer.ensure_ready(on_status=emit_status, on_ready=emit_ready)
+                except Exception as exc:
+                    emit_line("transcriptError", id=req_id, text=str(exc))
+                continue
             try:
-                text = recognizer.transcribe(req["wav"])
-                emit_line("transcript", id=req_id, text=text)
+                text, result = recognizer.transcribe(req["wav"], on_status=emit_status, on_ready=emit_ready)
+                emit_line(
+                    "transcript",
+                    id=req_id,
+                    text=text,
+                    seconds=result.get("seconds", 0.0),
+                    ramMb=result.get("ramMb", 0.0),
+                )
             except Exception as exc:
                 emit_line("transcriptError", id=req_id, text=str(exc))
     finally:
@@ -621,12 +728,29 @@ def run_speak_worker(native: Path, initial_cmd: dict[str, Any]) -> None:
     try:
         if text := initial_cmd.get("text"):
             reply = synthesizer.request(text=text[:1500], emotion=str(initial_cmd.get("emotion") or "calm"))
-            emit_line("audio", id=initial_cmd.get("id", 0), wav=reply["wavBase64"], voice=reply.get("voice", ""))
+            emit_line(
+                "audio",
+                id=initial_cmd.get("id", 0),
+                wav=reply["wavBase64"],
+                voice=reply.get("voice", ""),
+                seconds=round(float(reply.get("ms") or 0) / 1000.0, 3),
+                vramMb=reply.get("vramMb", 0.0),
+                ramMb=reply.get("ramMb", 0.0),
+            )
             return
+        emit_line("ttsStatus", text="正在加载 GPT-SoVITS 模型…")
         try:
-            synthesizer.request(op="prewarm")
-        except Exception:
-            pass
+            warm = synthesizer.request(op="prewarm")
+            emit_line(
+                "ttsReady",
+                backend=warm.get("backend", "gpt_sovits"),
+                device=warm.get("device", "cuda"),
+                vramMb=warm.get("vramMb", 0.0),
+                ramMb=warm.get("ramMb", 0.0),
+                loadSeconds=round(float(warm.get("ms") or 0) / 1000.0, 2),
+            )
+        except Exception as exc:
+            emit_line("ttsError", text=str(exc))
         emit_line("ready")
         for line in sys.stdin:
             line = line.strip()
@@ -635,6 +759,21 @@ def run_speak_worker(native: Path, initial_cmd: dict[str, Any]) -> None:
             req = json.loads(line)
             if req.get("op") == "close":
                 break
+            if req.get("op") == "prewarm":
+                emit_line("ttsStatus", text="正在加载 GPT-SoVITS 模型…")
+                try:
+                    warm = synthesizer.request(op="prewarm")
+                    emit_line(
+                        "ttsReady",
+                        backend=warm.get("backend", "gpt_sovits"),
+                        device=warm.get("device", "cuda"),
+                        vramMb=warm.get("vramMb", 0.0),
+                        ramMb=warm.get("ramMb", 0.0),
+                        loadSeconds=round(float(warm.get("ms") or 0) / 1000.0, 2),
+                    )
+                except Exception as exc:
+                    emit_line("ttsError", text=str(exc))
+                continue
             req_id = req.get("id", 0)
             try:
                 reply = synthesizer.request(
@@ -647,6 +786,9 @@ def run_speak_worker(native: Path, initial_cmd: dict[str, Any]) -> None:
                     seq=req.get("seq", 0),
                     wav=reply["wavBase64"],
                     voice=reply.get("voice", ""),
+                    seconds=round(float(reply.get("ms") or 0) / 1000.0, 3),
+                    vramMb=reply.get("vramMb", 0.0),
+                    ramMb=reply.get("ramMb", 0.0),
                 )
             except Exception as exc:
                 emit_line("speechError", id=req_id, seq=req.get("seq", 0), text=str(exc))
@@ -1044,15 +1186,39 @@ class AgentHost:
                     self.emit("pet.action", {"sessionId": session_id, **act})
 
         if formatter is not None and spoken:
-            _, _, chunks = formatter.feed(raw, finished)
+            _, visible, chunks = formatter.feed(raw, finished)
             for text, emotion in chunks:
                 self.emit("session.speakChunk", {"sessionId": session_id, "text": text, "emotion": emotion})
+        else:
+            _, visible = strip_reply_tags(raw, finished)
+
+        if visible:
+            live_bubble = clean_for_bubble(UNCLOSED_MD_LINK.sub("", visible) if not finished else visible)
+            if live_bubble:
+                with self._state_lock:
+                    prev_live = getattr(self, "_session_live_bubbles", {}).get(session_id, "")
+                    if not hasattr(self, "_session_live_bubbles"):
+                        self._session_live_bubbles: dict[str, str] = {}
+                    if live_bubble != prev_live:
+                        self._session_live_bubbles[session_id] = live_bubble
+                        self.emit("session.bubble", {"sessionId": session_id, "text": live_bubble})
 
     def _on_turn_done(self, session_id: str, state: str, raw_reply: str, error_text: str) -> None:
+        with self._state_lock:
+            if hasattr(self, "_session_live_bubbles"):
+                self._session_live_bubbles.pop(session_id, None)
         if raw_reply:
             emotion, visible = strip_reply_tags(raw_reply, True)
             if visible:
-                self.emit("session.reply", {"sessionId": session_id, "text": visible, "emotion": emotion})
+                self.emit(
+                    "session.reply",
+                    {
+                        "sessionId": session_id,
+                        "text": visible,
+                        "bubble": clean_for_bubble(visible),
+                        "emotion": emotion,
+                    },
+                )
             # Fallback inline [mem: ...] persistence
             for fact in MEMORY_TAG.findall(raw_reply):
                 m = re.match(r"^([^:：]{1,20})[:：]\s*(.+)$", fact.strip())

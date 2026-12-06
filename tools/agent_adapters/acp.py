@@ -20,6 +20,7 @@ SAFE_ELLEN_MCP_TOOLS = (
     "ellen_speak",
     "ellen_memory_save",
     "ellen_memory_forget",
+    "ellen_capture_screen",
 )
 
 

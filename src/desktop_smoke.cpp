@@ -491,6 +491,9 @@ void checkMenus(DesktopPlayback& playback)
     playback.settingsDraft.workspacePersonaMode = "full";
     playback.settingsDraft.fastVoiceCommands = false;
     playback.applySettings();
+    if (!playback.settingsDialog || playback.hasSettingsDiff())
+        throw std::runtime_error("applySettings should keep the settings dialog open and clear the diff");
+    playback.closeSettings();
     playback.move(playback.avatar, playback.elapsed());
     if (!playback.hotkeyRegistered || !playback.voiceHotkeyRegistered ||
         playback.settings.avatarScale != draftScale ||
@@ -513,8 +516,8 @@ void checkControls(HWND window, DesktopPlayback& playback)
     if (!dock || !IsWindowVisible(dock))
         throw std::runtime_error("Could not show the desktop Agent controls");
     const auto compact = clientSize(dock);
-    const auto clickDockButton = [&](int column) {
-        const POINT local{compact.width * (2 * column + 1) / 4, compact.height / 2};
+    const auto clickDockX = [&](float frac) {
+        const POINT local{int(std::lround(compact.width * frac)), compact.height / 2};
         auto screen = local;
         ClientToScreen(dock, &screen);
         POINT previous{};
@@ -530,20 +533,22 @@ void checkControls(HWND window, DesktopPlayback& playback)
         playback.agent.tick();
         SetCursorPos(previous.x, previous.y);
     };
-    clickDockButton(0);
-    if (clientSize(dock).width <= compact.width || playback.settingsDialog)
-        throw std::runtime_error("The Chat button did not expand the minimal text pill");
+    // Slot 3 (Edit/Input) expands the bottom single-line input bar
+    clickDockX(0.507f);
+    if (clientSize(dock).height <= compact.height || playback.settingsDialog)
+        throw std::runtime_error("The Input toggle did not expand the single-line text bar");
     SendMessageW(dock, WM_KEYDOWN, VK_ESCAPE, 0);
     playback.move(window, playback.elapsed());
     playback.agent.tick();
     SendMessageW(dock, WM_KEYUP, VK_ESCAPE, 0);
     playback.move(window, playback.elapsed());
-    if (clientSize(dock) != compact) throw std::runtime_error("Pressing Esc did not collapse the text pill");
-    clickDockButton(1);
+    if (clientSize(dock) != compact) throw std::runtime_error("Pressing Esc did not collapse the input bar");
+    // Slot 6 (Gear) toggles Settings/Activity
+    clickDockX(0.92f);
     if (!playback.settingsDialog) throw std::runtime_error("Could not open Settings/Activity from the Gear button");
-    clickDockButton(1);
+    clickDockX(0.92f);
     if (playback.settingsDialog) throw std::runtime_error("Could not close Settings/Activity from the Gear button");
-    std::puts("Desktop controls: verified minimal full-pill dock (Chat pill + integrated Settings/Activity)");
+    std::puts("Desktop controls: verified unified 7-slot pill dock (Input toggle + Gear Settings)");
     const bool originalTopmost = playback.settings.topmost;
     command(toggleTopmost);
     if (bool(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) == originalTopmost)
@@ -606,7 +611,8 @@ void checkControls(HWND window, DesktopPlayback& playback)
     const auto foreground = GetForegroundWindow();
     const bool petFocused = foreground && GetAncestor(foreground, GA_ROOTOWNER) == window;
     playback.select(toggleClickThrough, true);
-    if (!playback.settings.clickThrough || playback.hotkeyRegistered || playback.voiceHotkeyRegistered ||
+    if (!playback.settings.clickThrough || playback.hotkeyRegistered ||
+        playback.voiceHotkeyRegistered != !playback.settings.voice.empty() ||
         IsWindowVisible(dock) || (!petFocused && GetForegroundWindow() != foreground))
         throw std::runtime_error("Mouse lock did not suppress activation and global menu input");
     if (!loadDesktopSettings(playback.character, playback.profile).clickThrough)
@@ -1082,7 +1088,45 @@ void checkAgent(HWND window, DesktopPlayback& playback)
     if (playback.agent.sessionCount() != 1)
         throw std::runtime_error("Persisted sessions.json did not reload cleanly");
 
-    // 6. Fast voice command router
+    // 6. POST /v1/screen/capture privacy toggle + live PNG capture
+    playback.localServer.setScreenCaptureAllowed(false);
+    const auto capDenied = localHttp(port, "POST", "/v1/screen/capture", token, R"({"target":"screen","maxWidth":640})");
+    if (capDenied.status != 403)
+        throw std::runtime_error("LocalServer /v1/screen/capture did not enforce allowScreenCapture=false");
+    playback.localServer.setScreenCaptureAllowed(true);
+    const auto capOk = localHttp(port, "POST", "/v1/screen/capture", token, R"({"target":"screen","maxWidth":640})");
+    if (capOk.status == 200) {
+        if (!capOk.body.value("ok", false) ||
+            capOk.body.value("width", 0) <= 0 || capOk.body.value("height", 0) <= 0)
+            throw std::runtime_error("LocalServer POST /v1/screen/capture returned invalid metadata");
+        const auto capPath = std::filesystem::u8path(capOk.body.value("path", std::string{}));
+        std::ifstream pngIn(capPath, std::ios::binary);
+        unsigned char sig[8]{};
+        pngIn.read(reinterpret_cast<char*>(sig), 8);
+        if (!pngIn || sig[0] != 0x89 || sig[1] != 'P' || sig[2] != 'N' || sig[3] != 'G')
+            throw std::runtime_error("LocalServer /v1/screen/capture did not produce a valid PNG file");
+    } else {
+        // When smoke runs inside an isolated/headless Windows desktop (e.g. non-Default desktop),
+        // GDI BitBlt on the inactive desktop cannot read display pixels. Only allow skip in that case.
+        auto desktopName = [](HDESK desk) -> std::wstring {
+            if (!desk) return {};
+            wchar_t buf[256]{};
+            DWORD needed = 0;
+            if (!GetUserObjectInformationW(desk, UOI_NAME, buf, sizeof(buf), &needed)) return {};
+            return buf;
+        };
+        const std::wstring threadDesk = desktopName(GetThreadDesktop(GetCurrentThreadId()));
+        HDESK inputDeskHandle = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+        const std::wstring inputDesk = desktopName(inputDeskHandle);
+        if (inputDeskHandle) CloseDesktop(inputDeskHandle);
+        if (threadDesk.empty() || inputDesk.empty() || threadDesk == inputDesk) {
+            throw std::runtime_error("LocalServer POST /v1/screen/capture failed: status=" +
+                std::to_string(capOk.status) + " body=" + capOk.body.dump());
+        }
+        std::puts("Agent smoke: skipped live BitBlt assertion on non-active desktop");
+    }
+
+    // 7. Fast voice command router
     const auto f1 = VoiceLoop::matchFastVoiceCommand("坐下。");
     const auto f2 = VoiceLoop::matchFastVoiceCommand("换女仆装！");
     const auto f3 = VoiceLoop::matchFastVoiceCommand("等下顺便帮我查一下日志再坐下");
@@ -1090,6 +1134,6 @@ void checkAgent(HWND window, DesktopPlayback& playback)
         !f2 || f2->type != "outfit" || f2->value != "maid" || f3.has_value())
         throw std::runtime_error("VoiceLoop fast command matcher failed");
 
-    std::puts("Agent smoke: verified LocalServer HTTP (/health, auth, /control, /memory + v1 migration, /events + dedup + dead-PID), sessions.json persistence, and fast voice commands");
+    std::puts("Agent smoke: verified LocalServer HTTP (/health, auth, /control, /memory + v1 migration, /events + dedup + dead-PID, /screen/capture), sessions.json persistence, and fast voice commands");
 }
 } // namespace zzz

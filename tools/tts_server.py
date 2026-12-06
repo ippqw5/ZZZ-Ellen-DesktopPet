@@ -19,6 +19,7 @@ Supported backends:
 
 import argparse
 import base64
+import ctypes
 import io
 import json
 import os
@@ -610,6 +611,53 @@ class TtsRequestHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(exc)})
 
 
+def _tts_process_ram_mb() -> float:
+    if sys.platform != "win32":
+        return 0.0
+    try:
+        from ctypes import wintypes
+
+        class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        counters = PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+        k32 = ctypes.WinDLL("kernel32")
+        psapi = ctypes.WinDLL("psapi")
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        psapi.GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        if psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            return round(counters.WorkingSetSize / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _tts_cuda_telemetry() -> tuple[str, float]:
+    try:
+        torch = sys.modules.get("torch")
+        if torch is not None and torch.cuda.is_available():
+            reserved = torch.cuda.memory_reserved(0)
+            allocated = torch.cuda.memory_allocated(0)
+            vram_mb = round(max(reserved, allocated) / (1024.0 * 1024.0), 1)
+            return ("cuda" if vram_mb > 0.0 else "cpu"), vram_mb
+    except Exception:
+        pass
+    return "cpu", 0.0
+
+
 def run_stdio_loop(preload_gpt_sovits: bool = False, preload_async: bool = False):
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stdin.reconfigure(encoding="utf-8")
@@ -663,7 +711,17 @@ def run_stdio_loop(preload_gpt_sovits: bool = False, preload_async: bool = False
                         voice=str(payload.get("voice", "Huihui")),
                         rate=float(payload.get("rate", 0.96)),
                     )
-                resp = {"ok": True, "prewarmed": True, "alreadyWarm": already_warm, "ms": ms}
+                device, vram_mb = _tts_cuda_telemetry()
+                resp = {
+                    "ok": True,
+                    "prewarmed": True,
+                    "alreadyWarm": already_warm,
+                    "backend": backend,
+                    "device": device,
+                    "vramMb": vram_mb,
+                    "ramMb": _tts_process_ram_mb(),
+                    "ms": ms,
+                }
                 sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
                 sys.stdout.flush()
                 continue
@@ -680,6 +738,8 @@ def run_stdio_loop(preload_gpt_sovits: bool = False, preload_async: bool = False
                 wav_bytes, voice_used, ms = ONECORE_WORKER.synthesize(text, voice=voice, rate=rate)
                 emotion = "calm"
 
+            device, vram_mb = _tts_cuda_telemetry()
+            ram_mb = _tts_process_ram_mb()
             out_path = payload.get("outputPath")
             if out_path:
                 os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -688,6 +748,10 @@ def run_stdio_loop(preload_gpt_sovits: bool = False, preload_async: bool = False
                 resp = {
                     "ok": True,
                     "voice": voice_used,
+                    "backend": backend,
+                    "device": device,
+                    "vramMb": vram_mb,
+                    "ramMb": ram_mb,
                     "emotion": emotion,
                     "refAudio": ref_name,
                     "ms": ms,
@@ -698,6 +762,10 @@ def run_stdio_loop(preload_gpt_sovits: bool = False, preload_async: bool = False
                 resp = {
                     "ok": True,
                     "voice": voice_used,
+                    "backend": backend,
+                    "device": device,
+                    "vramMb": vram_mb,
+                    "ramMb": ram_mb,
                     "emotion": emotion,
                     "refAudio": ref_name,
                     "ms": ms,

@@ -58,6 +58,7 @@ DesktopPlayback::DesktopPlayback(const CharacterSpec& character, Renderer& rende
 {
     composedPerspective = settings.avatarPerspective;
     renderer.setAvatarPerspective(settings.avatarPerspective);
+    localServer.setScreenCaptureAllowed(settings.allowScreenCapture);
     agent.applySettings(settings.workspacePersonaMode, settings.fastVoiceCommands);
     if (scene.hasUnifiedCamera()) {
         unifiedScenes.at(outfit).emplace(DesktopScene{std::move(scene), 0});
@@ -89,21 +90,25 @@ void DesktopPlayback::unregisterHotkeys()
 {
     if (hotkeyRegistered) UnregisterHotKey(controls, menuHotkeyId);
     if (voiceHotkeyRegistered) UnregisterHotKey(controls, voiceHotkeyId);
-    hotkeyRegistered = voiceHotkeyRegistered = false;
+    if (clickThroughHotkeyRegistered) UnregisterHotKey(controls, clickThroughHotkeyId);
+    hotkeyRegistered = voiceHotkeyRegistered = clickThroughHotkeyRegistered = false;
 }
 
 void DesktopPlayback::registerHotkeys()
 {
     unregisterHotkeys();
-    if (settings.clickThrough || settingsDialog) return;
+    if (settingsDialog) return;
     const auto button = [&](int id, Hotkey key) {
         if (key.empty()) return false;
         return RegisterHotKey(controls, id, key.modifiers | MOD_NOREPEAT, key.key) != FALSE;
     };
-    hotkeyRegistered = button(menuHotkeyId, settings.menu);
+    if (!settings.clickThrough) hotkeyRegistered = button(menuHotkeyId, settings.menu);
     voiceHotkeyRegistered = button(voiceHotkeyId, settings.voice);
-    if ((!settings.menu.empty() && !hotkeyRegistered) || (!settings.voice.empty() && !voiceHotkeyRegistered))
-        std::fputs("A menu or recording shortcut is unavailable. Change it from the pet or tray menu.\n", stderr);
+    clickThroughHotkeyRegistered = button(clickThroughHotkeyId, settings.clickThroughHotkey);
+    if ((!settings.clickThrough && !settings.menu.empty() && !hotkeyRegistered) ||
+        (!settings.voice.empty() && !voiceHotkeyRegistered) ||
+        (!settings.clickThroughHotkey.empty() && !clickThroughHotkeyRegistered))
+        std::fputs("A menu, recording, or mouse-passthrough shortcut is unavailable. Change it from the pet or tray menu.\n", stderr);
 }
 
 bool DesktopPlayback::hasUnifiedSeat() const
@@ -776,9 +781,13 @@ void DesktopPlayback::updateSpeechBubble(const DesktopScene& active, const Scene
 
 void DesktopPlayback::updateAgentControls(double seconds)
 {
-    const bool enabled = settings.agentEnabled && !settings.clickThrough && !IsIconic(avatar);
+    const bool enabled = settings.agentEnabled && !IsIconic(avatar);
     if (!enabled) {
         agent.updateControls(avatar, settings.topmost, false);
+        return;
+    }
+    if (settings.clickThrough) {
+        agent.updateControls(avatar, settings.topmost, true, /*hideDock=*/ true);
         return;
     }
     std::uint64_t layoutKey = 14695981039346656037ull;
@@ -986,6 +995,19 @@ void DesktopPlayback::finishFrame(const PendingFrame& frame, bool gpuReady)
     updateSpeechBubble(*frame.scene, frame.headScene);
     updateAgentControls(frame.seconds);
     ++movingFrames;
+    const auto nowPerf = Clock::now();
+    if (perfWindowStart == Clock::time_point{}) {
+        perfWindowStart = nowPerf;
+        perfWindowFrames = 0;
+    }
+    ++perfWindowFrames;
+    const double perfSec = std::chrono::duration<double>(nowPerf - perfWindowStart).count();
+    if (perfSec >= 0.5) {
+        measuredFps = double(perfWindowFrames) / perfSec;
+        avgFrameMs = measuredFps > 0.0 ? (1000.0 / measuredFps) : 0.0;
+        perfWindowStart = nowPerf;
+        perfWindowFrames = 0;
+    }
     if (settings.showFps) fpsOverlay.framePresented(avatar, settings.clickThrough ? layer.handle() : avatar);
 }
 

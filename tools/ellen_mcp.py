@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -110,6 +111,29 @@ TOOLS = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "ellen_capture_screen",
+        "description": (
+            "Capture a screenshot of the user's current Windows desktop screen or active window "
+            "so Ellen can visually inspect what is on screen (errors, apps, code, web pages, games, UI). "
+            "Returns both an inline MCP image block and the saved PNG file path with active window title."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {
+                    "type": "string",
+                    "enum": ["screen", "active_window", "virtual"],
+                    "description": "Capture target: 'screen' (default, monitor of the active window), 'active_window' (foreground non-Ellen window), or 'virtual' (all monitors).",
+                },
+                "maxWidth": {
+                    "type": "integer",
+                    "description": "Optional maximum output width in pixels (default 1600, range 320-2560).",
+                },
+            },
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -213,7 +237,37 @@ def execute_tool(name: str, arguments: dict) -> dict:
             raise ValueError("Missing required argument: key")
         query = urllib.parse.urlencode({"key": key})
         return call_local_server("DELETE", f"/v1/memory?{query}", {"key": key})
+    if name == "ellen_capture_screen":
+        payload: dict = {}
+        if target := str(args.get("target", "")).strip():
+            payload["target"] = target
+        if "maxWidth" in args and args["maxWidth"] is not None:
+            payload["maxWidth"] = int(args["maxWidth"])
+        return call_local_server("POST", "/v1/screen/capture", payload)
     raise ValueError(f"Unknown tool: {name}")
+
+
+def execute_tool_content(name: str, arguments: dict) -> list[dict]:
+    result = execute_tool(name, arguments)
+    content: list[dict] = []
+    if name == "ellen_capture_screen" and isinstance(result, dict):
+        img_path_str = str(result.get("path") or "").strip()
+        if img_path_str:
+            img_path = Path(img_path_str)
+            try:
+                raw_bytes = img_path.read_bytes()
+                if raw_bytes and len(raw_bytes) <= 8 * 1024 * 1024:
+                    content.append(
+                        {
+                            "type": "image",
+                            "data": base64.b64encode(raw_bytes).decode("ascii"),
+                            "mimeType": str(result.get("mimeType") or "image/png"),
+                        }
+                    )
+            except Exception:
+                pass
+    content.append({"type": "text", "text": json.dumps(result, ensure_ascii=False)})
+    return content
 
 
 def send_message(payload: dict) -> None:
@@ -251,13 +305,13 @@ def handle_request(message: dict) -> None:
             tool_name = params.get("name", "")
             tool_args = params.get("arguments") or {}
             try:
-                result = execute_tool(tool_name, tool_args)
+                content = execute_tool_content(tool_name, tool_args)
                 send_message(
                     {
                         "jsonrpc": "2.0",
                         "id": msg_id,
                         "result": {
-                            "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                            "content": content,
                             "isError": False,
                         },
                     }

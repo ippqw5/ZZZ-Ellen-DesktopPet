@@ -56,6 +56,7 @@ VoiceLoop::VoiceLoop(const ProfilePaths& profile, const fs::path& assets)
 VoiceLoop::~VoiceLoop()
 {
     exitVoiceMode();
+    shutdownWorkers();
 }
 
 std::optional<PetAction> VoiceLoop::matchFastVoiceCommand(std::string_view text)
@@ -102,11 +103,20 @@ void VoiceLoop::exitVoiceMode()
 {
     voiceActive_ = false;
     pauseCapture();
+    stopPlayback();
+    voiceNote_.clear();
+}
+
+void VoiceLoop::shutdownWorkers()
+{
+    pauseCapture();
     transcription_.stop();
     sttBusy_ = false;
+    sttInfo_ = SttRuntimeInfo{};
     stopPlayback();
     synthesis_.stop();
     ttsInFlight_ = false;
+    ttsInfo_ = TtsRuntimeInfo{};
     voiceNote_.clear();
 }
 
@@ -147,6 +157,64 @@ void VoiceLoop::stopPlayback()
     if (speech_) speech_->stopDialogue();
 }
 
+void VoiceLoop::warmupTranscription()
+{
+    if (sttInfo_.state == SttRuntimeInfo::State::loading) return;
+    if (transcription_.exists() && sttInfo_.state == SttRuntimeInfo::State::ready) return;
+    try {
+        transcription_.stop();
+        sttInfo_ = SttRuntimeInfo{};
+        sttInfo_.state = SttRuntimeInfo::State::loading;
+        sttInfo_.statusText = "正在加载/下载语音模型…";
+        transcription_.startAgentWorker(profile_, L"recognize");
+        transcription_.write({
+            {"op", "warmup"},
+            {"persistent", true},
+            {"id", ++sttRequestId_},
+            {"assets", utf8(fs::absolute(assets_).native())},
+        });
+    } catch (const std::exception& e) {
+        transcription_.stop();
+        sttInfo_ = SttRuntimeInfo{};
+        sttInfo_.state = SttRuntimeInfo::State::error;
+        sttInfo_.statusText = e.what();
+    }
+}
+
+void VoiceLoop::restartTranscription()
+{
+    transcription_.stop();
+    sttBusy_ = false;
+    sttInfo_ = SttRuntimeInfo{};
+    clearTempRecording();
+    if (voiceNote_ == "正在转写" || voiceNote_.starts_with("正在加载")) {
+        voiceNote_ = micMuted_ ? "麦克风已暂停" : "";
+    }
+}
+
+void VoiceLoop::warmupSynthesis()
+{
+    if (ttsInfo_.state == TtsRuntimeInfo::State::loading) return;
+    if (synthesis_.exists() && ttsInfo_.state == TtsRuntimeInfo::State::ready) return;
+    try {
+        ensureSynthesisWorker();
+    } catch (const std::exception& e) {
+        synthesis_.stop();
+        ttsInFlight_ = false;
+        ttsInfo_ = TtsRuntimeInfo{};
+        ttsInfo_.state = TtsRuntimeInfo::State::error;
+        ttsInfo_.statusText = e.what();
+    }
+}
+
+void VoiceLoop::unloadSynthesis()
+{
+    stopPlayback();
+    synthesis_.stop();
+    ttsInFlight_ = false;
+    ttsInfo_ = TtsRuntimeInfo{};
+}
+
 void VoiceLoop::clearTempRecording()
 {
     if (!recording_.empty()) {
@@ -179,6 +247,9 @@ void VoiceLoop::sendRecording()
     writeRecording(recording_, std::span(samples).subspan(speechStart_));
 
     if (!transcription_.exists()) {
+        sttInfo_ = SttRuntimeInfo{};
+        sttInfo_.state = SttRuntimeInfo::State::loading;
+        sttInfo_.statusText = "正在加载/下载语音模型…";
         transcription_.startAgentWorker(profile_, L"recognize");
         transcription_.write({
             {"op", "recognize"},
@@ -201,6 +272,9 @@ void VoiceLoop::sendRecording()
 void VoiceLoop::ensureSynthesisWorker()
 {
     if (synthesis_.exists()) return;
+    ttsInfo_ = TtsRuntimeInfo{};
+    ttsInfo_.state = TtsRuntimeInfo::State::loading;
+    ttsInfo_.statusText = "正在加载 GPT-SoVITS 模型…";
     synthesis_.startAgentWorker(profile_, L"speak");
     synthesis_.write({
         {"op", "speak"},
@@ -240,6 +314,7 @@ void VoiceLoop::pumpSynthesis()
             {"text", next.text},
             {"emotion", next.emotion},
         });
+        ttsStartedAt_ = std::chrono::steady_clock::now();
         ttsInFlight_ = true;
     } catch (const std::exception& e) {
         synthesis_.stop();
@@ -276,8 +351,37 @@ VoiceTickResult VoiceLoop::tick(bool controlsEnabled)
         try {
             for (const auto& event : synthesis_.drain()) {
                 const auto kind = event.value("kind", "");
-                if (kind == "audio") {
+                if (kind == "ttsStatus") {
+                    ttsInfo_.state = TtsRuntimeInfo::State::loading;
+                    ttsInfo_.statusText = event.value("text", "正在加载 GPT-SoVITS 模型…");
+                } else if (kind == "ttsReady") {
+                    ttsInfo_.state = TtsRuntimeInfo::State::ready;
+                    ttsInfo_.backend = event.value("backend", "gpt_sovits");
+                    ttsInfo_.device = event.value("device", "cuda");
+                    ttsInfo_.vramMb = event.value("vramMb", 0.0);
+                    ttsInfo_.ramMb = event.value("ramMb", 0.0);
+                    ttsInfo_.loadSeconds = event.value("loadSeconds", 0.0);
+                    ttsInfo_.statusText.clear();
+                } else if (kind == "ttsError") {
+                    ttsInfo_.state = TtsRuntimeInfo::State::error;
+                    ttsInfo_.statusText = event.value("text", "TTS 预热失败。");
+                } else if (kind == "audio") {
                     ttsInFlight_ = false;
+                    const double reportedSec = event.value("seconds", 0.0);
+                    if (reportedSec > 0.0) {
+                        lastTtsSeconds_ = reportedSec;
+                    } else if (ttsStartedAt_ != std::chrono::steady_clock::time_point{}) {
+                        lastTtsSeconds_ = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - ttsStartedAt_).count();
+                    }
+                    ttsInfo_.lastSynthesizeSeconds = lastTtsSeconds_;
+                    if (const double v = event.value("vramMb", 0.0); v > 0.0) ttsInfo_.vramMb = v;
+                    if (const double r = event.value("ramMb", 0.0); r > 0.0) ttsInfo_.ramMb = r;
+                    if (ttsInfo_.state != TtsRuntimeInfo::State::ready) {
+                        ttsInfo_.state = TtsRuntimeInfo::State::ready;
+                        if (ttsInfo_.backend.empty()) ttsInfo_.backend = "gpt_sovits";
+                        if (ttsInfo_.device.empty()) ttsInfo_.device = ttsInfo_.vramMb > 0.0 ? "cuda" : "cpu";
+                    }
                     if (event.value("id", std::uint64_t{}) == speechRequest_ && speech_ && !speakerMuted_) {
                         audioQueue_.push_back(audioBytes(event.at("wav").get<std::string>()));
                     }
@@ -289,6 +393,7 @@ VoiceTickResult VoiceLoop::tick(bool controlsEnabled)
                 } else if (kind == "finished" || kind == "closed") {
                     ttsInFlight_ = false;
                     synthesis_.stop();
+                    ttsInfo_ = TtsRuntimeInfo{};
                     if (!pendingSynthesis_.empty()) {
                         result.error = event.value("text", event.value("message", "朗读服务已退出。"));
                         pendingSynthesis_.clear();
@@ -299,14 +404,103 @@ VoiceTickResult VoiceLoop::tick(bool controlsEnabled)
         } catch (const std::exception& e) {
             synthesis_.stop();
             ttsInFlight_ = false;
+            ttsInfo_ = TtsRuntimeInfo{};
+            ttsInfo_.state = TtsRuntimeInfo::State::error;
+            ttsInfo_.statusText = e.what();
             pendingSynthesis_.clear();
             result.error = e.what();
         }
+    } else if (ttsInfo_.state == TtsRuntimeInfo::State::loading || ttsInfo_.state == TtsRuntimeInfo::State::ready) {
+        ttsInfo_ = TtsRuntimeInfo{};
     }
     pumpSynthesis();
     pumpPlayback();
 
-    // 2. Capture + Adaptive VAD + STT (only in voice mode)
+    // 2. Always drain any in-flight STT worker events (even while Settings is open)
+    if (transcription_.exists()) {
+        try {
+            for (const auto& event : transcription_.drain()) {
+                const auto kind = event.value("kind", "");
+                if (kind == "sttStatus") {
+                    const auto txt = event.value("text", "正在转写");
+                    if (voiceActive_) voiceNote_ = txt;
+                    if (txt.starts_with("正在加载")) {
+                        sttInfo_.state = SttRuntimeInfo::State::loading;
+                        sttInfo_.statusText = txt;
+                    }
+                } else if (kind == "sttReady") {
+                    sttInfo_.state = SttRuntimeInfo::State::ready;
+                    sttInfo_.model = event.value("model", "");
+                    sttInfo_.device = event.value("device", "");
+                    sttInfo_.computeType = event.value("computeType", "");
+                    sttInfo_.beamSize = event.value("beamSize", 0);
+                    sttInfo_.vramMb = event.value("vramMb", 0.0);
+                    sttInfo_.ramMb = event.value("ramMb", 0.0);
+                    sttInfo_.loadSeconds = event.value("loadSeconds", 0.0);
+                    sttInfo_.statusText.clear();
+                } else if (kind == "transcript") {
+                    sttBusy_ = false;
+                    clearTempRecording();
+                    const double sec = event.value("seconds", 0.0);
+                    if (sec > 0.0) sttInfo_.lastTranscribeSeconds = sec;
+                    const double ram = event.value("ramMb", 0.0);
+                    if (ram > 0.0) sttInfo_.ramMb = ram;
+                    const auto text = event.value("text", "");
+                    if (text.empty()) {
+                        voiceNote_ = "未识别到语音。";
+                    } else if (fastCommandsEnabled_) {
+                        if (auto fast = matchFastVoiceCommand(text)) {
+                            result.fastAction = std::move(fast);
+                            voiceNote_ = "已执行：" + text;
+                        } else {
+                            result.transcript = text;
+                            voiceNote_ = "正在思考";
+                        }
+                    } else {
+                        result.transcript = text;
+                        voiceNote_ = "正在思考";
+                    }
+                    break;
+                } else if (kind == "transcriptError") {
+                    sttBusy_ = false;
+                    clearTempRecording();
+                    const auto errTxt = event.value("text", "语音识别失败。");
+                    voiceNote_ = errTxt;
+                    if (sttInfo_.state != SttRuntimeInfo::State::ready) {
+                        sttInfo_.state = SttRuntimeInfo::State::error;
+                        sttInfo_.statusText = errTxt;
+                    }
+                    break;
+                } else if (kind == "finished" || kind == "closed") {
+                    sttBusy_ = false;
+                    clearTempRecording();
+                    transcription_.stop();
+                    const auto msg = event.value("text", event.value("message", "转写服务已退出。"));
+                    voiceNote_ = msg;
+                    sttInfo_ = SttRuntimeInfo{};
+                    break;
+                }
+            }
+        } catch (const std::exception& e) {
+            transcription_.stop();
+            sttBusy_ = false;
+            clearTempRecording();
+            voiceNote_ = e.what();
+            sttInfo_ = SttRuntimeInfo{};
+            sttInfo_.state = SttRuntimeInfo::State::error;
+            sttInfo_.statusText = e.what();
+        }
+    } else if (sttBusy_) {
+        sttBusy_ = false;
+        clearTempRecording();
+        if (voiceNote_ == "正在转写" || voiceNote_.starts_with("正在加载")) {
+            voiceNote_ = micMuted_ ? "麦克风已暂停" : "";
+        }
+    } else if (sttInfo_.state == SttRuntimeInfo::State::loading || sttInfo_.state == SttRuntimeInfo::State::ready) {
+        sttInfo_ = SttRuntimeInfo{};
+    }
+
+    // 3. Capture + Adaptive VAD (only in voice mode when controls are active)
     if (!voiceActive_ || !controlsEnabled) {
         if (microphone_.recording()) pauseCapture();
         return result;
@@ -346,42 +540,6 @@ VoiceTickResult VoiceLoop::tick(bool controlsEnabled)
             const bool silence = speechDetected_ && (scannedSamples_ - lastSpeechSample_ >= voicePause);
             const bool full = samples.size() >= std::size_t(Microphone::sampleRate) * Microphone::limitSeconds;
             if (silence || full) sendRecording();
-        }
-
-        if (transcription_.exists()) {
-            for (const auto& event : transcription_.drain()) {
-                const auto kind = event.value("kind", "");
-                if (kind == "transcript") {
-                    sttBusy_ = false;
-                    clearTempRecording();
-                    const auto text = event.value("text", "");
-                    if (text.empty()) {
-                        voiceNote_ = "未识别到语音。";
-                    } else if (fastCommandsEnabled_) {
-                        if (auto fast = matchFastVoiceCommand(text)) {
-                            result.fastAction = std::move(fast);
-                            voiceNote_ = "已执行：" + text;
-                        } else {
-                            result.transcript = text;
-                            voiceNote_ = "正在思考";
-                        }
-                    } else {
-                        result.transcript = text;
-                        voiceNote_ = "正在思考";
-                    }
-                    break;
-                } else if (kind == "transcriptError") {
-                    sttBusy_ = false;
-                    clearTempRecording();
-                    voiceNote_ = event.value("text", "语音识别失败。");
-                    break;
-                } else if (kind == "finished" || kind == "closed") {
-                    sttBusy_ = false;
-                    clearTempRecording();
-                    transcription_.stop();
-                    throw std::runtime_error(event.value("text", event.value("message", "转写服务已退出。")));
-                }
-            }
         }
     } catch (const std::exception& e) {
         pauseCapture();

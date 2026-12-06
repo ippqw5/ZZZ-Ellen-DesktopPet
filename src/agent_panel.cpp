@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -22,9 +23,8 @@ namespace zzz {
 namespace {
 namespace fs = std::filesystem;
 
-constexpr SIZE compactDock{108, 56};
-constexpr SIZE unifiedDirectDock{324, 56};
-constexpr SIZE unifiedInputDock{388, 108};
+constexpr SIZE unifiedDirectDock{366, 56};
+constexpr SIZE unifiedInputDock{396, 108};
 constexpr std::size_t maxPersistedSessions = 50;
 constexpr std::array<const char*, 5> memoryCategories{"preference", "profile", "habit", "agreement", "note"};
 constexpr std::array<const char*, 5> memoryCategoryLabels{"偏好", "称呼/资料", "习惯", "约定", "备注"};
@@ -39,6 +39,51 @@ std::string cleanBackendLabel(std::string_view raw)
     if (raw == "DSH (DeepSeek)") return "DSH";
     if (raw == "Antigravity (agy)") return "Antigravity";
     return std::string(raw);
+}
+
+std::string trimWhitespace(std::string_view sv)
+{
+    std::size_t start = 0;
+    while (start < sv.size() && std::isspace(static_cast<unsigned char>(sv[start]))) ++start;
+    std::size_t end = sv.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(sv[end - 1]))) --end;
+    return std::string(sv.substr(start, end - start));
+}
+
+std::string lowerAscii(std::string_view sv)
+{
+    std::string out(sv);
+    for (char& ch : out) {
+        if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+    }
+    return out;
+}
+
+// Collapse Markdown "[label](file:///...)" links into readable "label" for plain-text logs & bubbles
+std::string cleanDisplayLinks(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size());
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (text[i] == '[') {
+            const auto closeBracket = text.find("](", i + 1);
+            if (closeBracket != std::string_view::npos) {
+                const auto urlStart = closeBracket + 2;
+                const auto urlPrefix = text.substr(urlStart, std::min<std::size_t>(8, text.size() - urlStart));
+                if (urlPrefix.starts_with("file://") || urlPrefix.starts_with("http://") || urlPrefix.starts_with("https://")) {
+                    const auto closeParen = text.find(')', urlStart);
+                    if (closeParen != std::string_view::npos && closeParen - i < 512) {
+                        out.append(text.substr(i + 1, closeBracket - (i + 1)));
+                        i = closeParen + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push_back(text[i++]);
+    }
+    return out;
 }
 
 Icon iconForAgent(const AgentInfo* info, std::string_view fallbackId = {})
@@ -570,7 +615,8 @@ AgentPanel::AgentPanel(const ProfilePaths& profile, const fs::path& assets, Loca
       voice_(profile, assets)
 {
     voiceMode_ = readVoiceManualMode(profile) ? VoiceSendMode::manual : VoiceSendMode::direct;
-    inputBarOpen_ = (voiceMode_ == VoiceSendMode::manual);
+    inputBarOpen_ = false;
+    loadSttConfig();
     loadSessions();
 }
 
@@ -585,6 +631,7 @@ AgentPanel::~AgentPanel()
         pickerThread_.join();
     }
     voice_.exitVoiceMode();
+    voice_.shutdownWorkers();
     if (sessionsDirty_) {
         try { saveSessions(); } catch (...) {}
     }
@@ -647,7 +694,9 @@ void AgentPanel::shutdown()
     pendingVoiceEdit_ = false;
     dockPopup_ = DockPopup::none;
     voice_.exitVoiceMode();
-    dockMode_ = DockMode::compact;
+    voice_.shutdownWorkers();
+    inputBarOpen_ = false;
+    hostInitAttempted_ = false;
     controls_.hide();
     if (host_.exists()) {
         try { host_.write({{"op", "close"}}); } catch (...) {}
@@ -702,6 +751,7 @@ void AgentPanel::loadSessions()
             s->origin = entry.value("origin", "managed");
             s->workspace = entry.value("workspace", "");
             s->title = entry.value("title", "历史会话");
+            s->customTitle = entry.value("customTitle", false);
             const auto loadedUrl = entry.value("openUrl", "");
             if (isSafeExternalUrl(loadedUrl)) s->openUrl = loadedUrl;
             s->lastReplyPreview = entry.value("lastReplyPreview", "");
@@ -737,6 +787,7 @@ void AgentPanel::saveSessions()
             {"origin", s->origin},
             {"workspace", s->workspace},
             {"title", s->title},
+            {"customTitle", s->customTitle},
             {"openUrl", s->openUrl},
             {"lastReplyPreview", s->lastReplyPreview},
             {"state", stateToString(s->state)},
@@ -885,12 +936,11 @@ void AgentPanel::markViewed(Session* session)
 
 SIZE AgentPanel::currentDockSize() const
 {
-    if (dockMode_ == DockMode::compact) return compactDock;
     SIZE base = inputBarOpen_ ? unifiedInputDock : unifiedDirectDock;
     if (dockPopup_ == DockPopup::backend) {
         const std::size_t rows = std::clamp<std::size_t>(agents_.size(), 1, 5);
         const LONG cardH = std::clamp<LONG>(LONG(50 + rows * 30), 86, 206);
-        base.cx = std::max<LONG>(base.cx, 344);
+        base.cx = std::max<LONG>(base.cx, 366);
         base.cy += cardH + 8;
     } else if (dockPopup_ == DockPopup::history) {
         std::size_t visibleCount = 0;
@@ -899,7 +949,7 @@ SIZE AgentPanel::currentDockSize() const
         }
         const std::size_t rows = std::min<std::size_t>(visibleCount, 5);
         const LONG cardH = std::clamp<LONG>(LONG(68 + rows * 30), 104, 218);
-        base.cx = std::max<LONG>(base.cx, 388);
+        base.cx = std::max<LONG>(base.cx, 396);
         base.cy += cardH + 8;
     }
     return base;
@@ -908,7 +958,6 @@ SIZE AgentPanel::currentDockSize() const
 void AgentPanel::setVoiceManualMode(bool manual)
 {
     voiceMode_ = manual ? VoiceSendMode::manual : VoiceSendMode::direct;
-    inputBarOpen_ = manual;
     try { saveVoiceManualMode(profile_, manual); } catch (...) {}
 }
 
@@ -927,8 +976,283 @@ bool AgentPanel::takeCloseSettingsRequest()
     return std::exchange(closeSettingsRequested_, false);
 }
 
+void AgentPanel::loadSttConfig()
+{
+    sttConfig_ = SttConfig{};
+    try {
+        const auto cfg = readVoiceSettings(profile_);
+        if (cfg.contains("model") && cfg["model"].is_string()) {
+            const auto m = trimWhitespace(cfg["model"].get<std::string>());
+            if (!m.empty()) sttConfig_.model = m;
+        }
+        if (cfg.contains("device") && cfg["device"].is_string()) {
+            const auto d = lowerAscii(trimWhitespace(cfg["device"].get<std::string>()));
+            if (d == "auto" || d == "cuda" || d == "cpu") sttConfig_.device = d;
+        }
+        if (cfg.contains("computeType") && cfg["computeType"].is_string()) {
+            const auto c = lowerAscii(trimWhitespace(cfg["computeType"].get<std::string>()));
+            if (!c.empty()) sttConfig_.computeType = c;
+        }
+        if (cfg.contains("beamSize") && cfg["beamSize"].is_number_integer()) {
+            sttConfig_.beamSize = std::clamp(cfg["beamSize"].get<int>(), 1, 10);
+        }
+        if (cfg.contains("language") && cfg["language"].is_string()) {
+            const auto l = lowerAscii(trimWhitespace(cfg["language"].get<std::string>()));
+            if (!l.empty()) sttConfig_.language = l;
+        }
+        if (cfg.contains("initialPrompt") && cfg["initialPrompt"].is_string()) {
+            sttConfig_.initialPrompt = cfg["initialPrompt"].get<std::string>();
+        }
+    } catch (...) {}
+}
+
+void AgentPanel::saveSttConfig()
+{
+    if (profile_.native.empty()) return;
+    Json cfg = Json::object();
+    try {
+        cfg = readVoiceSettings(profile_);
+        if (!cfg.is_object()) cfg = Json::object();
+    } catch (...) {
+        cfg = Json::object();
+    }
+    cfg["model"] = sttConfig_.model;
+    cfg["device"] = sttConfig_.device;
+    cfg["computeType"] = sttConfig_.computeType;
+    cfg["beamSize"] = sttConfig_.beamSize;
+    cfg["language"] = sttConfig_.language;
+    cfg["initialPrompt"] = sttConfig_.initialPrompt;
+    try {
+        writeJsonAtomic(profile_.native / "chat" / "stt.json", cfg);
+        voice_.restartTranscription();
+        sttNotice_ = "语音转写配置已保存并即时生效（首次切新模型会自动下载权重）。";
+    } catch (const std::exception& e) {
+        sttNotice_ = std::string("保存语音转写配置失败：") + e.what();
+    }
+}
+
+void AgentPanel::drawSttQualityControls(float scale)
+{
+    static constexpr std::array<const char*, 4> modelIds{
+        "small", "medium", "large-v3-turbo", "large-v3"
+    };
+    static constexpr std::array<const char*, 4> modelLabels{
+        "small（快速）",
+        "medium（均衡）",
+        "large-v3-turbo（推荐·高精度）",
+        "large-v3（最高精度）",
+    };
+    static constexpr std::array<const char*, 3> deviceIds{"auto", "cuda", "cpu"};
+    static constexpr std::array<const char*, 3> deviceLabels{"自动（CUDA优先）", "CUDA（GPU）", "CPU"};
+    static constexpr std::array<int, 3> beamValues{1, 3, 5};
+    static constexpr std::array<const char*, 3> beamLabels{"快速 (beam=1)", "均衡 (beam=3)", "高精度 (beam=5)"};
+
+    bool changed = false;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("语音转写");
+    ImGui::SameLine();
+
+    std::string modelPreview = sttConfig_.model;
+    for (std::size_t i = 0; i < modelIds.size(); ++i) {
+        if (sttConfig_.model == modelIds[i]) {
+            modelPreview = modelLabels[i];
+            break;
+        }
+    }
+    ImGui::SetNextItemWidth(195 * scale);
+    if (ImGui::BeginCombo("##sttModel", modelPreview.c_str())) {
+        for (std::size_t i = 0; i < modelIds.size(); ++i) {
+            const bool sel = (sttConfig_.model == modelIds[i]);
+            if (ImGui::Selectable(modelLabels[i], sel) && !sel) {
+                sttConfig_.model = modelIds[i];
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+
+    ImGui::SameLine();
+    int devIdx = 0;
+    for (std::size_t i = 0; i < deviceIds.size(); ++i) {
+        if (sttConfig_.device == deviceIds[i]) devIdx = int(i);
+    }
+    ImGui::SetNextItemWidth(138 * scale);
+    if (ImGui::Combo("##sttDevice", &devIdx, deviceLabels.data(), int(deviceLabels.size()))) {
+        sttConfig_.device = deviceIds[std::size_t(devIdx)];
+        if (sttConfig_.device == "cuda") sttConfig_.computeType = "float16";
+        else if (sttConfig_.device == "cpu") sttConfig_.computeType = "int8";
+        else sttConfig_.computeType = "auto";
+        changed = true;
+    }
+
+    ImGui::SameLine();
+    int beamIdx = 2;
+    if (sttConfig_.beamSize <= 1) beamIdx = 0;
+    else if (sttConfig_.beamSize <= 3) beamIdx = 1;
+    else beamIdx = 2;
+    ImGui::SetNextItemWidth(118 * scale);
+    if (ImGui::Combo("##sttBeam", &beamIdx, beamLabels.data(), int(beamLabels.size()))) {
+        sttConfig_.beamSize = beamValues[std::size_t(beamIdx)];
+        changed = true;
+    }
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("识别热词");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-76 * scale);
+    const bool promptEnter = ImGui::InputTextWithHint(
+        "##sttPrompt", "自定义专有名词（如 艾莲，圆鲨鲨，Codex，Antigravity）…",
+        &sttConfig_.initialPrompt, ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool promptDeactivated = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("保存热词") || promptEnter || promptDeactivated) {
+        changed = true;
+    }
+
+    if (changed) saveSttConfig();
+
+    // Compact live status line + Preload / Unload controls
+    const auto& info = voice_.sttInfo();
+    ImVec4 dotCol{0.55f, 0.58f, 0.66f, 1.f};
+    std::string statusLine;
+    if (info.state == SttRuntimeInfo::State::loading) {
+        dotCol = {0.96f, 0.76f, 0.28f, 1.f};
+        statusLine = info.statusText.empty() ? "正在加载/下载语音模型…" : info.statusText;
+    } else if (info.state == SttRuntimeInfo::State::ready) {
+        dotCol = {0.26f, 0.84f, 0.54f, 1.f};
+        char buf[256]{};
+        const std::string devStr = info.device + (info.computeType.empty() ? "" : ("/" + info.computeType));
+        if (info.vramMb >= 1024.0) {
+            std::snprintf(buf, sizeof(buf), "已预热 · %s (%s) · 显存 %.2f GB · 内存 %.0f MB",
+                info.model.c_str(), devStr.c_str(), info.vramMb / 1024.0, info.ramMb);
+        } else if (info.vramMb > 0.0) {
+            std::snprintf(buf, sizeof(buf), "已预热 · %s (%s) · 显存 %.0f MB · 内存 %.0f MB",
+                info.model.c_str(), devStr.c_str(), info.vramMb, info.ramMb);
+        } else {
+            std::snprintf(buf, sizeof(buf), "已预热 · %s (%s) · 内存 %.0f MB",
+                info.model.c_str(), devStr.c_str(), info.ramMb);
+        }
+        statusLine = buf;
+    } else if (info.state == SttRuntimeInfo::State::error) {
+        dotCol = {0.94f, 0.36f, 0.42f, 1.f};
+        statusLine = "加载失败 · " + info.statusText;
+    } else {
+        statusLine = "未加载（待机，不占显存）";
+    }
+    ImGui::TextColored(dotCol, "●");
+    ImGui::SameLine();
+    ImGui::TextDisabled("STT  %s", statusLine.c_str());
+    ImGui::SameLine();
+    if (info.state == SttRuntimeInfo::State::loading) {
+        if (ImGui::SmallButton("取消加载##stt")) voice_.restartTranscription();
+    } else if (info.state == SttRuntimeInfo::State::ready) {
+        if (ImGui::SmallButton("释放显存##stt")) {
+            voice_.restartTranscription();
+            sttNotice_.clear();
+        }
+    } else {
+        if (ImGui::SmallButton("预热模型##stt")) {
+            sttNotice_.clear();
+            voice_.warmupTranscription();
+        }
+    }
+
+    const auto& ttsInfo = voice_.ttsInfo();
+    ImVec4 ttsDot{0.55f, 0.58f, 0.66f, 1.f};
+    std::string ttsLine;
+    if (ttsInfo.state == TtsRuntimeInfo::State::loading) {
+        ttsDot = {0.96f, 0.76f, 0.28f, 1.f};
+        ttsLine = ttsInfo.statusText.empty() ? "正在加载 GPT-SoVITS 模型…" : ttsInfo.statusText;
+    } else if (ttsInfo.state == TtsRuntimeInfo::State::ready) {
+        ttsDot = {0.26f, 0.84f, 0.54f, 1.f};
+        char buf[256]{};
+        const std::string backStr = (ttsInfo.backend.empty() ? "gpt_sovits" : ttsInfo.backend) +
+            (ttsInfo.device.empty() ? "" : ("/" + ttsInfo.device));
+        if (ttsInfo.vramMb >= 1024.0) {
+            std::snprintf(buf, sizeof(buf), "已预热 · %s · 显存 %.2f GB · 内存 %.0f MB",
+                backStr.c_str(), ttsInfo.vramMb / 1024.0, ttsInfo.ramMb);
+        } else if (ttsInfo.vramMb > 0.0) {
+            std::snprintf(buf, sizeof(buf), "已预热 · %s · 显存 %.0f MB · 内存 %.0f MB",
+                backStr.c_str(), ttsInfo.vramMb, ttsInfo.ramMb);
+        } else {
+            std::snprintf(buf, sizeof(buf), "已预热 · %s · 内存 %.0f MB",
+                backStr.c_str(), ttsInfo.ramMb);
+        }
+        ttsLine = buf;
+    } else if (ttsInfo.state == TtsRuntimeInfo::State::error) {
+        ttsDot = {0.94f, 0.36f, 0.42f, 1.f};
+        ttsLine = "加载失败 · " + ttsInfo.statusText;
+    } else {
+        ttsLine = "未加载（待机，不占显存）";
+    }
+    ImGui::TextColored(ttsDot, "●");
+    ImGui::SameLine();
+    ImGui::TextDisabled("TTS  %s", ttsLine.c_str());
+    ImGui::SameLine();
+    if (ttsInfo.state == TtsRuntimeInfo::State::loading) {
+        if (ImGui::SmallButton("取消加载##tts")) voice_.unloadSynthesis();
+    } else if (ttsInfo.state == TtsRuntimeInfo::State::ready) {
+        if (ImGui::SmallButton("释放显存##tts")) voice_.unloadSynthesis();
+    } else {
+        if (ImGui::SmallButton("预热模型##tts")) voice_.warmupSynthesis();
+    }
+
+    if (!sttNotice_.empty()) {
+        ImGui::TextDisabled("%s", sttNotice_.c_str());
+    }
+}
+
+AgentPerfSnapshot AgentPanel::perfSnapshot() const
+{
+    AgentPerfSnapshot snap;
+    snap.stt = voice_.sttInfo();
+    snap.tts = voice_.ttsInfo();
+    snap.configuredSttModel = sttConfig_.model;
+    snap.configuredSttDevice = sttConfig_.device;
+    snap.configuredSttBeam = sttConfig_.beamSize;
+    snap.sttJobHandle = voice_.sttJobHandle();
+    snap.ttsRunning = voice_.ttsRunning();
+    snap.ttsBusy = voice_.ttsBusy();
+    snap.lastTtsSeconds = voice_.lastTtsSeconds();
+    snap.ttsJobHandle = voice_.ttsJobHandle();
+    snap.hostRunning = host_.exists();
+    snap.hostJobHandle = host_.jobHandle();
+    snap.activeBackendLabel = defaultWorkAgent_.empty() ? "未配置" : labelForAgent(defaultWorkAgent_);
+    snap.totalSessions = sessions_.size();
+    for (const auto& s : sessions_) {
+        if (s->active()) ++snap.activeSessions;
+    }
+    snap.localServerPort = localServer_.port();
+    return snap;
+}
+
+void AgentPanel::warmupStt()
+{
+    sttNotice_.clear();
+    voice_.warmupTranscription();
+}
+
+void AgentPanel::unloadStt()
+{
+    sttNotice_.clear();
+    voice_.restartTranscription();
+}
+
+void AgentPanel::warmupTts()
+{
+    voice_.warmupSynthesis();
+}
+
+void AgentPanel::unloadTts()
+{
+    voice_.unloadSynthesis();
+}
+
 void AgentPanel::prepareActivityTab()
 {
+    loadSttConfig();
+    sttNotice_.clear();
     const auto waiting = std::find_if(sessions_.rbegin(), sessions_.rend(),
         [](const auto& s) { return !s->approvals.empty() || s->unread; });
     if (waiting != sessions_.rend()) selected_ = waiting->get();
@@ -957,7 +1281,8 @@ void AgentPanel::updateControls(HWND avatar, bool topmost, bool enabled, bool hi
     std::uint64_t layoutKey, bool freezeAnchor)
 {
     avatar_ = avatar;
-    controlsEnabled_ = enabled && !hideDock;
+    controlsEnabled_ = enabled;
+    dockHidden_ = hideDock;
     if (!enabled) {
         controls_.hide();
         if (voice_.recording()) voice_.pauseCapture();
@@ -965,10 +1290,13 @@ void AgentPanel::updateControls(HWND avatar, bool topmost, bool enabled, bool hi
     }
     if (hideDock) {
         controls_.hide();
-        if (voice_.recording()) voice_.pauseCapture();
         return;
     }
-    if (!controls_.handle()) controls_.createOverlay(avatar, compactDock);
+    if (!hostInitAttempted_) {
+        hostInitAttempted_ = true;
+        tryEnsureHost();
+    }
+    if (!controls_.handle()) controls_.createOverlay(avatar, unifiedDirectDock);
     controls_.placeBelowOwner(currentDockSize(), topmost, layoutKey, freezeAnchor);
     if (!controls_.visible()) controls_.showOverlay();
 }
@@ -980,34 +1308,34 @@ void AgentPanel::openChatDock(Session* target, bool startListening, bool showInp
     dockPopup_ = DockPopup::none;
     followUp_ = target;
     voiceSession_ = target;
-    dockMode_ = DockMode::chat;
     inputBarOpen_ = showInputBar;
     focusPrompt_ = showInputBar;
     tryEnsureHost();
     voice_.enterVoiceMode(/*startMuted=*/ !startListening);
-    if (showInputBar) controls_.showOverlay(true);
+    if (showInputBar && !dockHidden_) controls_.showOverlay(true);
 }
 
 void AgentPanel::useVoice()
 {
     if (!avatar_ || !controlsEnabled_) return;
     panelNote_.clear();
-    if (dockMode_ == DockMode::chat) {
-        voice_.toggleMicMute();
+    tryEnsureHost();
+    if (!voice_.active()) {
+        voice_.enterVoiceMode(/*startMuted=*/ false);
+        if (!dockHidden_ && voiceMode_ == VoiceSendMode::manual) {
+            inputBarOpen_ = true;
+            focusPrompt_ = true;
+            controls_.showOverlay(true);
+        }
         return;
     }
-    openChatDock(nullptr, /*startListening=*/ true, voiceMode_ == VoiceSendMode::manual);
+    voice_.toggleMicMute();
 }
 
 void AgentPanel::stopVoice()
 {
-    followUp_ = nullptr;
-    voiceSession_ = nullptr;
     dockPopup_ = DockPopup::none;
     voice_.exitVoiceMode();
-    if (dockMode_ == DockMode::chat) {
-        dockMode_ = DockMode::compact;
-    }
 }
 
 void AgentPanel::startTurn(const std::string& prompt, Session* target, bool spoken)
@@ -1021,8 +1349,14 @@ void AgentPanel::startTurn(const std::string& prompt, Session* target, bool spok
         auto& sess = *target;
         if (sess.active() && sess.origin == "managed") {
             const auto* agentInfo = findAgent(sess.agentId);
-            if ((agentInfo && !agentInfo->capabilities.steer) || sess.state != AgentState::running || sess.steering)
-                throw std::runtime_error("当前会话暂时无法接收追加消息，可在活动中查看状态。");
+            if ((agentInfo && !agentInfo->capabilities.steer) || sess.state != AgentState::running || sess.steering) {
+                sess.queuedPrompt = prompt;
+                sess.queuedSpoken = spoken;
+                panelNote_ = "当前任务还在后台执行，已记住你的追问，完成后会自动发送。";
+                controlBubble_ = L"后台子任务还在跑，等它结束我就立刻回你。";
+                controlBubbleUntil_ = Clock::now() + std::chrono::seconds(5);
+                return;
+            }
             host_.write({
                 {"op", "session.steer"},
                 {"sessionId", sess.id},
@@ -1037,6 +1371,9 @@ void AgentPanel::startTurn(const std::string& prompt, Session* target, bool spok
         sess.origin = "managed";
         sess.unread = false;
         sess.lastReplyPreview.clear();
+        sess.liveBubble.clear();
+        sess.queuedPrompt.clear();
+        sess.queuedSpoken = false;
         ensureLogLoaded(sess);
         appendLog(sess, "\n你  " + prompt + "\n\n");
         sess.updateState(AgentState::starting);
@@ -1362,9 +1699,24 @@ void AgentPanel::handleHostEvent(const Json& event)
         appendLog(*sess, event.value("text", ""));
     } else if (kind == "session.progress") {
         const auto text = event.value("text", "");
-        if (!text.empty()) appendLog(*sess, "\n" + text + "\n");
-    } else if (kind == "session.reply") {
+        if (!text.empty()) {
+            appendLog(*sess, "\n" + text + "\n");
+            if (sess->liveBubble.empty()) {
+                if (text.find("invoke_subagent") != std::string::npos) {
+                    sess->liveBubble = "已派子任务后台处理中…";
+                } else {
+                    sess->liveBubble = utf8(previewText(cleanDisplayLinks(text), 48));
+                }
+            }
+        }
+    } else if (kind == "session.bubble") {
         const auto text = event.value("text", "");
+        if (!text.empty()) {
+            sess->liveBubble = utf8(previewText(text, 96));
+        }
+    } else if (kind == "session.reply") {
+        const auto bubble = event.value("bubble", "");
+        const auto text = !bubble.empty() ? bubble : cleanDisplayLinks(event.value("text", ""));
         if (!text.empty()) {
             const auto preview = previewText(text, 96);
             sess->lastReplyPreview = utf8(preview);
@@ -1373,7 +1725,7 @@ void AgentPanel::handleHostEvent(const Json& event)
     } else if (kind == "session.speakChunk") {
         const auto text = event.value("text", "");
         const auto emotion = event.value("emotion", "calm");
-        if (!text.empty()) voice_.enqueueSpeech(text, emotion, false);
+        if (!text.empty()) voice_.enqueueSpeech(text, emotion, true);
     } else if (kind == "session.steered" || kind == "session.steerRejected") {
         sess->steering = false;
         if (kind == "session.steered") {
@@ -1418,12 +1770,22 @@ void AgentPanel::handleHostEvent(const Json& event)
             appendLog(*sess, "\n" + utf8(statusText(sess->state)) + "\n");
             sess->approvals.clear();
             sess->steering = sess->steeringSpoken = false;
+            sess->liveBubble.clear();
             if ((next == AgentState::completed || next == AgentState::failed) &&
                 !(settingsOpen_ && selected_ == sess)) {
                 sess->unread = true;
             }
             memoryDirty_ = true; // agent may have saved/forgotten memory via MCP
             sessionsDirty_ = true;
+            if ((next == AgentState::completed || next == AgentState::interrupted) && !sess->queuedPrompt.empty()) {
+                const auto queued = std::exchange(sess->queuedPrompt, {});
+                const bool queuedSpoken = std::exchange(sess->queuedSpoken, false);
+                try {
+                    startTurn(queued, sess, queuedSpoken);
+                } catch (const std::exception& e) {
+                    panelNote_ = e.what();
+                }
+            }
         }
     }
 }
@@ -1460,7 +1822,7 @@ void AgentPanel::mergeObservedEvent(const ObservedSessionEvent& ev)
     // Deduplicate across managed and observed sessions by (agentId, externalId)
     Session* existing = findSessionByExternal(ev.agent, ev.externalId);
     if (existing) {
-        if (!ev.title.empty()) existing->title = ev.title;
+        if (!ev.title.empty() && !existing->customTitle) existing->title = ev.title;
         if (!ev.workspace.empty()) existing->workspace = ev.workspace;
         if (isSafeExternalUrl(ev.openUrl)) existing->openUrl = ev.openUrl;
         if (ev.pid != 0) existing->pid = ev.pid;
@@ -1582,7 +1944,10 @@ void AgentPanel::refreshDisplayState()
         controlBubble_.clear();
         if (latest) {
             text = std::wstring(statusText(nextState));
-            if (nextState == AgentState::completed && !latest->lastReplyPreview.empty()) {
+            if (nextState == AgentState::running && !latest->liveBubble.empty()) {
+                if (auto live = previewText(latest->liveBubble, 96); !live.empty())
+                    text = std::move(live);
+            } else if (nextState == AgentState::completed && !latest->lastReplyPreview.empty()) {
                 if (auto preview = previewText(latest->lastReplyPreview, 96); !preview.empty())
                     text = std::move(preview);
             }
@@ -1698,7 +2063,8 @@ void AgentPanel::tick()
                 if (voiceRes.fastAction->type == "outfit") speech_->outfitChanged();
             }
         } else if (!voiceRes.transcript.empty()) {
-            if (inputBarOpen_) {
+            if (inputBarOpen_ || voiceMode_ == VoiceSendMode::manual) {
+                inputBarOpen_ = true;
                 if (prompt_.empty()) prompt_ = voiceRes.transcript;
                 else prompt_ += " " + voiceRes.transcript;
                 pendingVoiceEdit_ = true;
@@ -1714,12 +2080,8 @@ void AgentPanel::tick()
             }
         }
 
-        if (controls_.takeDeactivated() && dockMode_ == DockMode::chat) {
+        if (controls_.takeDeactivated()) {
             dockPopup_ = DockPopup::none;
-            if (voice_.micMuted() && !pendingVoiceEdit_ &&
-                prompt_.find_first_not_of(" \t\r\n") == std::string::npos) {
-                stopVoice();
-            }
         }
 
         if (sessionsDirty_) saveSessions();
@@ -1737,68 +2099,50 @@ AgentPanel::Action AgentPanel::drawControls()
 {
     auto action = Action::none;
     const auto scale = controls_.scale();
-    const bool expanded = dockMode_ == DockMode::chat;
     const bool attention = hasPendingAttention();
     auto* draw = ImGui::GetWindowDrawList();
     const ImVec2 winSize = ImGui::GetIO().DisplaySize;
     const float padX = 10.f * scale;
     const float padY = 9.f * scale;
 
-    // --- State 1: Minimal Codex-Pet-style full-pill capsule [ Chat | Gear ] ---
-    if (!expanded) {
-        const ImVec2 pillMin{padX, padY};
-        const ImVec2 pillMax{winSize.x - padX, winSize.y - padY};
-        drawPillCapsule(draw, pillMin, pillMax, scale);
-
-        const float midX = (pillMin.x + pillMax.x) * 0.5f;
-        const float divH = 16.f * scale;
-        const float midY = (pillMin.y + pillMax.y) * 0.5f;
-        draw->AddLine({midX, midY - divH * 0.5f}, {midX, midY + divH * 0.5f},
-            IM_COL32(255, 255, 255, 32), 1.0f * scale);
-
-        if (pillSlotButton("##chat", Icon::chat, pillMin, {midX, pillMax.y}, scale, false, false))
-            action = Action::toggleChat;
-        if (pillSlotButton("##gear", Icon::gear, {midX, pillMin.y}, pillMax, scale, settingsOpen_, attention))
-            action = Action::openSettings;
-        return action;
-    }
-
-    // --- State 2: Unified Voice & Text Pill ---
-    // Top row:    [ Mic | Orb(collapse) | Speaker | Input(Edit) | Backend | History ]
+    // --- Single-State Unified 7-Slot Pill ---
+    // Top row:    [ Mic | Orb | Speaker | Input(Edit) | Backend | History | Gear ]
     // Second row (when input bar open): [ [<Backend>] 开始新聊天 / 继续 · xxx   (↑) ]
     // Bottom card (when Backend or History picker open)
     const float rowH = 38.f * scale;
     const float topMinY = padY;
     const float topMaxY = topMinY + rowH;
     const float topMidY = (topMinY + topMaxY) * 0.5f;
-    const float mainPillW = 304.f * scale;
+    const float mainPillW = 346.f * scale;
     const float topStartX = (winSize.x - mainPillW) * 0.5f;
 
     const ImVec2 pillMin{topStartX, topMinY};
     const ImVec2 pillMax{pillMin.x + mainPillW, topMaxY};
     drawPillCapsule(draw, pillMin, pillMax, scale);
 
-    const float s1 = pillMin.x + mainPillW * 0.16f;
-    const float s2 = pillMin.x + mainPillW * 0.36f;
-    const float s3 = pillMin.x + mainPillW * 0.52f;
-    const float s4 = pillMin.x + mainPillW * 0.68f;
-    const float s5 = pillMin.x + mainPillW * 0.84f;
+    const float s1 = pillMin.x + mainPillW * 0.135f;
+    const float s2 = pillMin.x + mainPillW * 0.305f;
+    const float s3 = pillMin.x + mainPillW * 0.440f;
+    const float s4 = pillMin.x + mainPillW * 0.575f;
+    const float s5 = pillMin.x + mainPillW * 0.710f;
+    const float s6 = pillMin.x + mainPillW * 0.845f;
     const float divH = 16.f * scale;
-    for (const float dx : {s1, s2, s3, s4, s5}) {
+    for (const float dx : {s1, s2, s3, s4, s5, s6}) {
         draw->AddLine({dx, topMidY - divH * 0.5f}, {dx, topMidY + divH * 0.5f},
             IM_COL32(255, 255, 255, 30), 1.0f * scale);
     }
 
-    if (pillSlotButton("##micToggle", voice_.micMuted() ? Icon::micMuted : Icon::mic,
-            pillMin, {s1, pillMax.y}, scale, !voice_.micMuted(), false)) {
+    const bool micLive = voice_.active() && !voice_.micMuted();
+    if (pillSlotButton("##micToggle", micLive ? Icon::mic : Icon::micMuted,
+            pillMin, {s1, pillMax.y}, scale, micLive, false)) {
         action = Action::toggleMic;
     }
 
     const bool speaking = speech_ && speech_->dialoguePlaying();
-    const bool listening = !voice_.micMuted() && (voice_.recording() || voice_.note() == "正在听");
+    const bool listening = micLive && (voice_.recording() || voice_.note() == "正在听");
     const ImVec2 orbCenter{(s1 + s2) * 0.5f, topMidY};
     if (voiceOrbButton("##voiceOrb", orbCenter, 13.5f * scale, scale, listening, speaking)) {
-        action = Action::collapseDock;
+        action = micLive ? Action::endVoice : Action::toggleMic;
     }
 
     if (pillSlotButton("##speaker", voice_.speakerMuted() ? Icon::muted : Icon::speaker,
@@ -1820,8 +2164,13 @@ AgentPanel::Action AgentPanel::drawControls()
     Session* activeTarget = voiceSession_ ? voiceSession_ : followUp_;
     const bool historyHighlighted = (dockPopup_ == DockPopup::history) || (activeTarget != nullptr);
     if (pillSlotButton("##voiceHistoryToggle", Icon::history,
-            {s5, pillMin.y}, pillMax, scale, historyHighlighted, false)) {
+            {s5, pillMin.y}, {s6, pillMax.y}, scale, historyHighlighted, false)) {
         action = Action::toggleHistoryPicker;
+    }
+
+    if (pillSlotButton("##gear", Icon::gear,
+            {s6, pillMin.y}, pillMax, scale, settingsOpen_, attention)) {
+        action = Action::openSettings;
     }
 
     float bottomEdgeY = topMaxY;
@@ -1861,6 +2210,8 @@ AgentPanel::Action AgentPanel::drawControls()
         std::string hint;
         if (voice_.note() == "正在转写") {
             hint = "正在转写…";
+        } else if (voice_.note().starts_with("正在加载")) {
+            hint = voice_.note();
         } else if (pendingVoiceEdit_) {
             hint = backendTag + "修改转写内容后按 Enter 发送";
         } else if (activeTarget) {
@@ -1886,7 +2237,8 @@ AgentPanel::Action AgentPanel::drawControls()
 
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         if (dockPopup_ != DockPopup::none) dockPopup_ = DockPopup::none;
-        else action = Action::collapseDock;
+        else if (inputBarOpen_) inputBarOpen_ = false;
+        else action = Action::endVoice;
     }
     return action;
 }
@@ -2140,7 +2492,13 @@ AgentPanel::Action AgentPanel::drawActivitySessionsTab(float scale)
                 const std::string label = (s->unread ? "● " : "") +
                     s->title + "  ·  " + utf8(statusText(s->state)) + "  [" + bName + "]";
                 if (ImGui::Selectable(label.c_str(), selected_ == s)) {
+                    if (!s->agentId.empty() && s->agentId != defaultWorkAgent_ && findAgent(s->agentId)) {
+                        setDefaultAgents(s->agentId, s->agentId);
+                    }
                     selected_ = s;
+                    followUp_ = s;
+                    voiceSession_ = s;
+                    if (renamingSessionId_ != s->id) renamingSessionId_.clear();
                     ensureLogLoaded(*s);
                     markViewed(s);
                 }
@@ -2170,11 +2528,15 @@ AgentPanel::Action AgentPanel::drawActivitySessionsTab(float scale)
             if (ImGui::Button("停止")) action = Action::stop;
             ImGui::EndDisabled();
         }
-        if (selected_->origin == "managed" || !selected_->externalId.empty()) {
-            ImGui::SameLine();
-            if (ImGui::Button("继续")) action = Action::continueTask;
-            ImGui::SameLine();
-            if (ImGui::Button("语音继续")) action = Action::voiceContinueTask;
+        ImGui::SameLine();
+        if (ImGui::Button("重命名")) {
+            if (renamingSessionId_ == selected_->id) {
+                renamingSessionId_.clear();
+            } else {
+                renamingSessionId_ = selected_->id;
+                renameTitleBuf_ = selected_->title;
+                focusRenameInput_ = true;
+            }
         }
         if (isSafeExternalUrl(selected_->openUrl)) {
             ImGui::SameLine();
@@ -2186,6 +2548,35 @@ AgentPanel::Action AgentPanel::drawActivitySessionsTab(float scale)
         if (!selected_->active()) {
             ImGui::SameLine();
             if (ImGui::Button("删除")) action = Action::deleteSession;
+        }
+        if (renamingSessionId_ == selected_->id) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("新标题");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-126 * scale);
+            if (focusRenameInput_) {
+                ImGui::SetKeyboardFocusHere();
+                focusRenameInput_ = false;
+            }
+            const bool enterCommit = ImGui::InputTextWithHint(
+                "##renameSessionTitle", "输入新的会话标题…",
+                &renameTitleBuf_, ImGuiInputTextFlags_EnterReturnsTrue);
+            const bool escCancel = ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape);
+            ImGui::SameLine();
+            const bool saveClick = primaryButton("保存", 54 * scale);
+            ImGui::SameLine();
+            const bool cancelClick = ImGui::Button("取消", {54 * scale, 0});
+            if (enterCommit || saveClick) {
+                const auto trimmed = trimWhitespace(renameTitleBuf_);
+                if (!trimmed.empty()) {
+                    selected_->title = trimmed;
+                    selected_->customTitle = true;
+                    saveSessions();
+                }
+                renamingSessionId_.clear();
+            } else if (escCancel || cancelClick) {
+                renamingSessionId_.clear();
+            }
         }
     }
 
@@ -2218,12 +2609,15 @@ AgentPanel::Action AgentPanel::drawActivitySessionsTab(float scale)
     }
 
     ensureLogLoaded(*selected_);
-    if (ImGui::BeginChild("##agentLog", {0, 0}, ImGuiChildFlags_Borders)) {
+    const float logH = std::max(ImGui::GetContentRegionAvail().y, 240.f * scale);
+    if (ImGui::BeginChild("##agentLog", {0, logH}, ImGuiChildFlags_Borders)) {
         ImGui::PushTextWrapPos(0);
         if (!selected_->log.empty()) {
-            ImGui::TextUnformatted(selected_->log.c_str());
+            const auto cleanedLog = cleanDisplayLinks(selected_->log);
+            ImGui::TextUnformatted(cleanedLog.c_str());
         } else if (!selected_->lastReplyPreview.empty()) {
-            ImGui::TextUnformatted(selected_->lastReplyPreview.c_str());
+            const auto cleanedPreview = cleanDisplayLinks(selected_->lastReplyPreview);
+            ImGui::TextUnformatted(cleanedPreview.c_str());
         } else {
             ImGui::TextDisabled("暂无日志输出。");
         }
@@ -2748,7 +3142,8 @@ AgentPanel::Action AgentPanel::drawActivityMemoryTab(float scale)
     ImGui::Separator();
     ImGui::Spacing();
 
-    if (ImGui::BeginChild("##memoryList", {0, 0}, ImGuiChildFlags_Borders)) {
+    const float memListH = std::max(ImGui::GetContentRegionAvail().y, 200.f * scale);
+    if (ImGui::BeginChild("##memoryList", {0, memListH}, ImGuiChildFlags_Borders)) {
         if (memoryCache_.empty()) {
             ImGui::TextDisabled("还没有长期记忆。你可以直接告诉艾莲记住你的偏好，或在这里手动添加。");
         }
@@ -2773,11 +3168,6 @@ void AgentPanel::apply(Action action)
 {
     if (action != Action::none) panelNote_.clear();
     switch (action) {
-    case Action::toggleChat:
-        pendingVoiceEdit_ = false;
-        openChatDock(nullptr, /*startListening=*/ false, /*showInputBar=*/ true);
-        break;
-    case Action::collapseDock:
     case Action::endVoice:
         pendingVoiceEdit_ = false;
         stopVoice();
@@ -2787,16 +3177,18 @@ void AgentPanel::apply(Action action)
         settingsToggleRequested_ = true;
         break;
     case Action::toggleVoiceManual:
-        setVoiceManualMode(!inputBarOpen_);
+        inputBarOpen_ = !inputBarOpen_;
         if (inputBarOpen_) {
             focusPrompt_ = true;
             controls_.showOverlay(true);
         }
         break;
     case Action::toggleBackendPicker:
+        tryEnsureHost();
         dockPopup_ = (dockPopup_ == DockPopup::backend) ? DockPopup::none : DockPopup::backend;
         break;
     case Action::toggleHistoryPicker:
+        tryEnsureHost();
         dockPopup_ = (dockPopup_ == DockPopup::history) ? DockPopup::none : DockPopup::history;
         break;
     case Action::newTask:
@@ -2804,27 +3196,10 @@ void AgentPanel::apply(Action action)
         closeSettingsRequested_ = true;
         openChatDock(nullptr, /*startListening=*/ false, /*showInputBar=*/ true);
         break;
-    case Action::continueTask:
-        pendingVoiceEdit_ = false;
-        closeSettingsRequested_ = true;
-        if (selected_ && !selected_->agentId.empty() && selected_->agentId != defaultWorkAgent_ &&
-            findAgent(selected_->agentId)) {
-            setDefaultAgents(selected_->agentId, selected_->agentId);
-        }
-        openChatDock(selected_, /*startListening=*/ false, /*showInputBar=*/ true);
-        break;
-    case Action::voiceContinueTask:
-        pendingVoiceEdit_ = false;
-        closeSettingsRequested_ = true;
-        if (selected_ && !selected_->agentId.empty() && selected_->agentId != defaultWorkAgent_ &&
-            findAgent(selected_->agentId)) {
-            setDefaultAgents(selected_->agentId, selected_->agentId);
-        }
-        openChatDock(selected_, /*startListening=*/ true, voiceMode_ == VoiceSendMode::manual);
-        break;
     case Action::deleteSession:
         if (selected_ && !selected_->active()) {
             auto* doomed = selected_;
+            if (renamingSessionId_ == doomed->id) renamingSessionId_.clear();
             if (followUp_ == doomed) followUp_ = nullptr;
             if (voiceSession_ == doomed) voiceSession_ = nullptr;
             const auto logPath = sessionLogPath(doomed->id);
@@ -2839,6 +3214,7 @@ void AgentPanel::apply(Action action)
         }
         break;
     case Action::clearSessions: {
+        renamingSessionId_.clear();
         std::erase_if(sessions_, [&](const auto& s) {
             if (s->active()) return false;
             if (followUp_ == s.get()) followUp_ = nullptr;
@@ -2913,6 +3289,7 @@ void AgentPanel::apply(Action action)
         }
         break;
     case Action::toggleMic:
+        tryEnsureHost();
         voice_.toggleMicMute();
         break;
     case Action::mute:

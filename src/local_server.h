@@ -56,6 +56,9 @@ public:
     const std::filesystem::path& runtimePath() const { return primaryRuntimePath_; }
     bool running() const { return port_ != 0; }
 
+    void setScreenCaptureAllowed(bool allowed) { screenCaptureAllowed_.store(allowed, std::memory_order_release); }
+    bool screenCaptureAllowed() const { return screenCaptureAllowed_.load(std::memory_order_acquire); }
+
     std::vector<LocalControlCommand> drainControls();
     std::vector<ObservedSessionEvent> drainEvents();
 
@@ -86,6 +89,7 @@ private:
     std::atomic<std::uintptr_t> listenSocket_{~std::uintptr_t{0}};
     bool wsaInitialized_ = false;
     std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> screenCaptureAllowed_{true};
     std::thread serverThread_;
 
     std::mutex controlMutex_;

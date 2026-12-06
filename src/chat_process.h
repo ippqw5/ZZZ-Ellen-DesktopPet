@@ -39,6 +39,8 @@ public:
     void startAgentWorker(const ProfilePaths& profile, std::wstring_view workerKind);
     void stop();
     bool exists() const { return bool(process_); }
+    HANDLE processHandle() const { return process_.get(); }
+    HANDLE jobHandle() const { return job_.get(); }
     void write(const Json& message);
     std::deque<Json> drain();
 

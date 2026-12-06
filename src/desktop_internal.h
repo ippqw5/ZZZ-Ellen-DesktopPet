@@ -31,6 +31,7 @@ inline constexpr UINT frameMessage = WM_APP + 2;
 inline constexpr UINT frameReadyMessage = WM_APP + 3;
 inline constexpr int menuHotkeyId = 1;
 inline constexpr int voiceHotkeyId = 2;
+inline constexpr int clickThroughHotkeyId = 3;
 inline constexpr DWORD captionedAvatarStyle = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 inline constexpr WindowSize avatarClientSize{624, 880};
 // Shared crop for standing, sitting and the full pickup cycle, including the tail swing on entry.
@@ -166,8 +167,8 @@ struct DesktopPlayback {
     std::string voiceSearch;
     bool voiceOnlySelected = false;
     std::string voiceStatus;
-    enum class Shortcut { none, menu, voice };
-    enum class SettingsTab { general, voice, agent };
+    enum class Shortcut { none, menu, voice, clickThrough };
+    enum class SettingsTab { general, voice, agent, profile };
     Shortcut shortcutCapture = Shortcut::none;
     std::optional<SettingsTab> pendingSettingsTab;
     bool agentTabPrepared = false;
@@ -176,7 +177,8 @@ struct DesktopPlayback {
     std::optional<PendingFrame> pendingFrame;
     NOTIFYICONDATAW tray{};
     HICON trayIconOwned = nullptr;
-    bool trayReady = false, hotkeyRegistered = false, voiceHotkeyRegistered = false;
+    bool trayReady = false, hotkeyRegistered = false, voiceHotkeyRegistered = false,
+        clickThroughHotkeyRegistered = false;
     bool menuOpen = false, framed = false, hitRegionDirty = false;
     bool hitRegionExpanded = false, hitRegionSuspended = false;
     bool maskCurrent = false;
@@ -205,6 +207,10 @@ struct DesktopPlayback {
     std::vector<std::uint32_t> mask, previousMask;
     Clock::time_point started = Clock::now();
     Clock::time_point lastFrame;
+    Clock::time_point perfWindowStart{};
+    unsigned perfWindowFrames = 0;
+    double measuredFps = 0.0;
+    double avgFrameMs = 0.0;
     std::exception_ptr failure;
     unsigned movingFrames = 0;
 
@@ -243,6 +249,7 @@ struct DesktopPlayback {
     void showSettings(std::optional<SettingsTab> initialTab = std::nullopt);
     void closeSettings();
     void drawSettings();
+    bool hasSettingsDiff() const;
     void applySettings();
     void wear(std::size_t next, bool preserveDialogue = false);
     std::string currentPoseLabel() const;

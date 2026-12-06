@@ -39,6 +39,25 @@ struct AgentOption {
     std::string defaultEffort;
 };
 
+struct AgentPerfSnapshot {
+    SttRuntimeInfo stt;
+    TtsRuntimeInfo tts;
+    std::string configuredSttModel;
+    std::string configuredSttDevice;
+    int configuredSttBeam = 5;
+    HANDLE sttJobHandle = nullptr;
+    bool ttsRunning = false;
+    bool ttsBusy = false;
+    double lastTtsSeconds = 0.0;
+    HANDLE ttsJobHandle = nullptr;
+    bool hostRunning = false;
+    HANDLE hostJobHandle = nullptr;
+    std::string activeBackendLabel;
+    std::size_t totalSessions = 0;
+    std::size_t activeSessions = 0;
+    std::uint16_t localServerPort = 0;
+};
+
 struct AgentInfo {
     std::string id;
     std::string label;
@@ -88,6 +107,7 @@ public:
     // Embedded Settings tabs (会话与配置 / 后端配置 / 长期记忆 integrated into unified Settings -> Agent tab)
     void setSettingsOpen(bool open);
     void prepareActivityTab();
+    void drawSttQualityControls(float scale);
     void drawActivityTab(float scale);
     void drawBackendsTab(float scale);
     void drawMemoryTab(float scale);
@@ -95,6 +115,11 @@ public:
     bool takeCloseSettingsRequest();
     bool voiceManualMode() const { return voiceMode_ == VoiceSendMode::manual; }
     void setVoiceManualMode(bool manual);
+    AgentPerfSnapshot perfSnapshot() const;
+    void warmupStt();
+    void unloadStt();
+    void warmupTts();
+    void unloadTts();
 
     // Smoke-test helpers
     std::size_t sessionCount() const { return sessions_.size(); }
@@ -102,15 +127,22 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
-    enum class DockMode { compact, chat };
     enum class DockPopup { none, backend, history };
     enum class VoiceSendMode { direct, manual };
     enum class Action {
-        none, toggleChat, collapseDock, openSettings,
+        none, openSettings,
         toggleVoiceManual, toggleBackendPicker, toggleHistoryPicker, endVoice,
-        newTask, continueTask, voiceContinueTask, deleteSession, clearSessions,
+        newTask, deleteSession, clearSessions,
         setModeCompanion, setModeWorkspace, pickWorkspace, clearWorkspace, start, stop, accept, decline, toggleMic, mute,
         addMemory, deleteMemory
+    };
+    struct SttConfig {
+        std::string model = "small";
+        std::string device = "auto";
+        std::string computeType = "auto";
+        int beamSize = 5;
+        std::string language = "zh";
+        std::string initialPrompt = "简体中文。艾莲，圆鲨鲨，绳匠，绝区零，校服，女仆装，Codex，Antigravity，DeepSeek，MCP，subagent。";
     };
     struct Approval {
         Json id;
@@ -126,8 +158,12 @@ private:
         std::string origin = "managed";     // "managed" | "observed"
         std::string workspace;
         std::string title;
+        bool customTitle = false;
         std::string openUrl;
         std::string lastReplyPreview;
+        std::string liveBubble;
+        std::string queuedPrompt;
+        bool queuedSpoken = false;
         AgentState state = AgentState::idle;
         bool unread = false;
         std::uint32_t pid = 0;
@@ -151,6 +187,8 @@ private:
     void syncHostConfig();
     void loadSessions();
     void saveSessions();
+    void loadSttConfig();
+    void saveSttConfig();
     void pruneSessions();
     void ensureLogLoaded(Session& session);
     void appendLog(Session& session, std::string_view text);
@@ -254,14 +292,22 @@ private:
     int newMemCategoryIdx_ = 0;
     std::string pendingDeleteMemId_;
 
-    DockMode dockMode_ = DockMode::compact;
+    // STT quality settings + inline session rename state
+    SttConfig sttConfig_;
+    std::string sttNotice_;
+    std::string renamingSessionId_;
+    std::string renameTitleBuf_;
+    bool focusRenameInput_ = false;
+
     DockPopup dockPopup_ = DockPopup::none;
     VoiceSendMode voiceMode_ = VoiceSendMode::direct;
-    bool inputBarOpen_ = true;
+    bool inputBarOpen_ = false;
+    bool hostInitAttempted_ = false;
     bool workModeEnabled_ = false;
     bool pendingVoiceEdit_ = false;
     bool focusPrompt_ = false;
     bool controlsEnabled_ = false;
+    bool dockHidden_ = false;
     bool sessionsDirty_ = false;
     bool settingsOpen_ = false;
     bool settingsToggleRequested_ = false;

@@ -4,6 +4,7 @@
 #include "microphone.h"
 #include "profile.h"
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -33,6 +34,32 @@ struct VoiceTickResult {
     std::string error;
 };
 
+struct SttRuntimeInfo {
+    enum class State { unloaded, loading, ready, error };
+    State state = State::unloaded;
+    std::string model;
+    std::string device;
+    std::string computeType;
+    int beamSize = 0;
+    double vramMb = 0.0;
+    double ramMb = 0.0;
+    double loadSeconds = 0.0;
+    double lastTranscribeSeconds = 0.0;
+    std::string statusText;
+};
+
+struct TtsRuntimeInfo {
+    enum class State { unloaded, loading, ready, error };
+    State state = State::unloaded;
+    std::string backend;
+    std::string device;
+    double vramMb = 0.0;
+    double ramMb = 0.0;
+    double loadSeconds = 0.0;
+    double lastSynthesizeSeconds = 0.0;
+    std::string statusText;
+};
+
 class VoiceLoop {
 public:
     VoiceLoop(const ProfilePaths& profile, const std::filesystem::path& assets);
@@ -44,10 +71,22 @@ public:
 
     void enterVoiceMode(bool startMuted = false);
     void exitVoiceMode();
+    void shutdownWorkers();
     void toggleMicMute();
     void toggleSpeakerMute();
     void pauseCapture();
     void stopPlayback();
+    void warmupTranscription();
+    void restartTranscription();
+    void warmupSynthesis();
+    void unloadSynthesis();
+    const SttRuntimeInfo& sttInfo() const { return sttInfo_; }
+    const TtsRuntimeInfo& ttsInfo() const { return ttsInfo_; }
+    bool ttsRunning() const { return synthesis_.exists(); }
+    bool ttsBusy() const { return ttsInFlight_; }
+    double lastTtsSeconds() const { return lastTtsSeconds_; }
+    HANDLE sttJobHandle() const { return transcription_.jobHandle(); }
+    HANDLE ttsJobHandle() const { return synthesis_.jobHandle(); }
 
     void enqueueSpeech(const std::string& text, const std::string& emotion = "calm", bool forceOutsideVoice = false);
     VoiceTickResult tick(bool controlsEnabled);
@@ -106,6 +145,10 @@ private:
     bool micMuted_ = false;
     bool speakerMuted_ = false;
     bool fastCommandsEnabled_ = true;
+    SttRuntimeInfo sttInfo_;
+    TtsRuntimeInfo ttsInfo_;
+    std::chrono::steady_clock::time_point ttsStartedAt_{};
+    double lastTtsSeconds_ = 0.0;
 };
 
 } // namespace zzz
