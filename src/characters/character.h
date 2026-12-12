@@ -11,7 +11,7 @@
 
 namespace zzz {
 
-enum class ZzzKind : std::uint8_t { none = 0, face = 1, eye = 2, eyeDetail = 3, body = 4 };
+enum class ZzzKind : std::uint8_t { none = 0, face = 1, eye = 2, eyeDetail = 3, body = 4, accessory = 5 };
 enum class VoiceTrigger { head, drag, place, campus, relaxed, thinking, curious };
 
 struct MaterialRule {
@@ -26,6 +26,11 @@ struct MaterialRule {
 
 struct RearSkirtWeight {
     std::string_view groupName;
+    float weight = 0.0f;
+};
+
+struct MorphTerm {
+    std::string_view name;
     float weight = 0.0f;
 };
 
@@ -45,6 +50,7 @@ struct OutfitSpec {
     std::string_view stockingMaterial;
     float stockingShaderVariant = 0.0f;
     std::string_view seatedRibbonMaterial;
+    std::string_view helmetHiddenMaterial;
     std::vector<MaterialRule> materialRules;
 
     float springPickupMargin = 0.02f;
@@ -69,6 +75,7 @@ struct CharacterSpec {
 
     std::string_view profileDirName;
     std::string_view seatedPropsGlb;
+    std::string_view watermelonHelmetGlb;
     std::string_view faceLightmapFilename;
     std::string_view metalMatcapFilename;
 
@@ -76,6 +83,7 @@ struct CharacterSpec {
     std::filesystem::path seatedModelsDir(const std::filesystem::path& assetsDir) const { return assetRoot(assetsDir) / "models" / "seated"; }
     std::filesystem::path standingModelsDir(const std::filesystem::path& assetsDir) const { return assetRoot(assetsDir) / "models" / "standing"; }
     std::filesystem::path classroomModelsDir(const std::filesystem::path& assetsDir) const { return assetRoot(assetsDir) / "models" / "classroom"; }
+    std::filesystem::path accessoriesModelsDir(const std::filesystem::path& assetsDir) const { return assetRoot(assetsDir) / "models" / "accessories"; }
     std::filesystem::path texturesDir(const std::filesystem::path& assetsDir) const { return assetRoot(assetsDir) / "textures"; }
     std::filesystem::path voicesDir(const std::filesystem::path& assetsDir) const { return assetRoot(assetsDir) / "voices"; }
 
@@ -96,6 +104,8 @@ struct CharacterSpec {
     std::array<std::string_view, 8> canonicalMorphs{};
     std::array<std::string_view, 8> vrmMorphs{};
     std::array<std::string_view, 8> altSeatedMorphs{};
+    std::vector<MorphTerm> helmetUpperMorphs;
+    std::vector<MorphTerm> helmetMouthMorphs;
 
     std::vector<OutfitSpec> outfits;
     std::size_t defaultOutfitIndex = 0;

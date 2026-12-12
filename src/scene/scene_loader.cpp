@@ -159,6 +159,184 @@ void collectFaceLandmarks(const Scene& scene, const Primitive& result, ActorRig&
     }
 }
 
+PoseMesh::Morph loadCompositeMorph(const tinygltf::Model& model, const tinygltf::Mesh& sourceMesh,
+    const tinygltf::Primitive& primitive, const std::vector<MorphTerm>& terms, std::size_t vertCount)
+{
+    PoseMesh::Morph result;
+    if (terms.empty() || !sourceMesh.extras.Has("targetNames")) return result;
+    const auto& names = sourceMesh.extras.Get("targetNames");
+    const auto attribute = [](const auto& attributes, const char* name) {
+        const auto found = attributes.find(name);
+        return found == attributes.end() ? -1 : found->second;
+    };
+    for (std::size_t i = 0; i < names.ArrayLen(); ++i) {
+        if (i >= primitive.targets.size()) break;
+        const auto name = names.Get(int(i)).Get<std::string>();
+        float weight = 0.f;
+        for (const auto& term : terms)
+            if (term.name == name) weight += term.weight;
+        if (weight == 0.f) continue;
+        const auto& target = primitive.targets[i];
+        const int posIdx = attribute(target, "POSITION");
+        if (posIdx >= 0) {
+            const auto deltas = morphVectors(model, posIdx, vertCount);
+            if (result.positions.empty()) result.positions.assign(vertCount, {0.f, 0.f, 0.f});
+            for (std::size_t v = 0; v < vertCount; ++v) {
+                result.positions[v][0] += deltas[v][0] * weight;
+                result.positions[v][1] += deltas[v][1] * weight;
+                result.positions[v][2] += deltas[v][2] * weight;
+            }
+        }
+        const int nrmIdx = attribute(target, "NORMAL");
+        if (nrmIdx >= 0) {
+            const auto deltas = morphVectors(model, nrmIdx, vertCount);
+            if (result.normals.empty()) result.normals.assign(vertCount, {0.f, 0.f, 0.f});
+            for (std::size_t v = 0; v < vertCount; ++v) {
+                result.normals[v][0] += deltas[v][0] * weight;
+                result.normals[v][1] += deltas[v][1] * weight;
+                result.normals[v][2] += deltas[v][2] * weight;
+            }
+        }
+    }
+    return result;
+}
+
+void transferHelmetExpressionMorphs(Scene& scene, const std::filesystem::path& assetsDir, ActorRig& rig)
+{
+    const auto& character = scene.character();
+    if (character.helmetUpperMorphs.empty() && character.helmetMouthMorphs.empty()) return;
+    if (assetsDir.empty()) return;
+    const auto standingGlb = character.standingModelsDir(assetsDir) / character.outfit(scene.outfit()).glbFilename;
+    if (!std::filesystem::is_regular_file(standingGlb)) return;
+
+    // Only transfer if a rigged face mesh exists and does not already have helmet expression morphs.
+    bool needsTransfer = false;
+    for (const auto& pose : rig.meshes) {
+        if (!pose.morphs[0].positions.empty() && pose.morphs[8].positions.empty() && pose.morphs[9].positions.empty()) {
+            needsTransfer = true;
+            break;
+        }
+    }
+    if (!needsTransfer) return;
+
+    tinygltf::TinyGLTF loader;
+    tinygltf::Model model;
+    std::string error, warning;
+    const auto bytes = readFile(standingGlb);
+    if (!loader.LoadBinaryFromMemory(&model, &error, &warning, bytes.data(), unsigned(bytes.size()))) return;
+
+    struct SourceDelta {
+        std::array<float, 2> uv;
+        Vector3 upperPos, upperNrm;
+        Vector3 mouthPos, mouthNrm;
+    };
+    struct PosKey {
+        std::int64_t x, y, z;
+        bool operator==(const PosKey&) const = default;
+    };
+    struct PosHash {
+        std::size_t operator()(const PosKey& k) const noexcept
+        {
+            std::size_t h = std::hash<std::int64_t>{}(k.x);
+            h ^= std::hash<std::int64_t>{}(k.y) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h ^= std::hash<std::int64_t>{}(k.z) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    const auto quantize = [](float x, float y, float z) -> PosKey {
+        return {std::llround(double(x) * 2000.0), std::llround(double(y) * 2000.0), std::llround(double(z) * 2000.0)};
+    };
+
+    std::unordered_map<PosKey, std::vector<SourceDelta>, PosHash> lookup;
+    bool hasUpper = false, hasMouth = false;
+    for (const auto& mesh : model.meshes) {
+        if (!mesh.extras.Has("targetNames") || mesh.primitives.empty()) continue;
+        const auto& prim0 = mesh.primitives.front();
+        const auto posIt = prim0.attributes.find("POSITION");
+        if (posIt == prim0.attributes.end()) continue;
+        const Accessor positions(model, posIt->second);
+        const std::size_t vertCount = positions.accessor.count;
+        const auto upper = loadCompositeMorph(model, mesh, prim0, character.helmetUpperMorphs, vertCount);
+        const auto mouth = loadCompositeMorph(model, mesh, prim0, character.helmetMouthMorphs, vertCount);
+        if (upper.positions.empty() && mouth.positions.empty()) continue;
+        std::optional<Accessor> uvAcc;
+        if (const auto uvIt = prim0.attributes.find("TEXCOORD_0"); uvIt != prim0.attributes.end())
+            uvAcc.emplace(model, uvIt->second);
+
+        const auto nonZero = [](const Vector3& v) {
+            return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-12f;
+        };
+        for (std::size_t i = 0; i < vertCount; ++i) {
+            const Vector3 up = upper.positions.empty() ? Vector3{0, 0, 0} : upper.positions[i];
+            const Vector3 un = upper.normals.empty() ? Vector3{0, 0, 0} : upper.normals[i];
+            const Vector3 mp = mouth.positions.empty() ? Vector3{0, 0, 0} : mouth.positions[i];
+            const Vector3 mn = mouth.normals.empty() ? Vector3{0, 0, 0} : mouth.normals[i];
+            if (!nonZero(up) && !nonZero(mp)) continue;
+            if (nonZero(up)) hasUpper = true;
+            if (nonZero(mp)) hasMouth = true;
+            const auto p = positions.floats<3>(i);
+            const auto uv = uvAcc ? uvAcc->floats<2>(i) : std::array<float, 2>{0.f, 0.f};
+            // Standing raw bind space -> classroom raw bind space is exact 180 deg Y-rotation: (-x, +y, -z).
+            lookup[quantize(-p[0], p[1], -p[2])].push_back({
+                uv,
+                {-up[0], up[1], -up[2]},
+                {-un[0], un[1], -un[2]},
+                {-mp[0], mp[1], -mp[2]},
+                {-mn[0], mn[1], -mn[2]},
+            });
+        }
+        break;
+    }
+    if (lookup.empty()) return;
+
+    for (auto& pose : rig.meshes) {
+        if (pose.morphs[0].positions.empty() || !pose.morphs[8].positions.empty()) continue;
+        const std::size_t n = pose.source.size();
+        PoseMesh::Morph upper, mouth;
+        if (hasUpper) {
+            upper.positions.assign(n, {0.f, 0.f, 0.f});
+            upper.normals.assign(n, {0.f, 0.f, 0.f});
+        }
+        if (hasMouth) {
+            mouth.positions.assign(n, {0.f, 0.f, 0.f});
+            mouth.normals.assign(n, {0.f, 0.f, 0.f});
+        }
+        std::size_t matched = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& v = pose.source[i];
+            const auto it = lookup.find(quantize(v.position[0], v.position[1], v.position[2]));
+            if (it == lookup.end()) continue;
+            const auto& cands = it->second;
+            const SourceDelta* best = &cands.front();
+            if (cands.size() > 1) {
+                float bestDist = std::numeric_limits<float>::infinity();
+                for (const auto& c : cands) {
+                    const float du = c.uv[0] - v.uv[0];
+                    const float dv = c.uv[1] - v.uv[1];
+                    const float d2 = du * du + dv * dv;
+                    if (d2 < bestDist) {
+                        bestDist = d2;
+                        best = &c;
+                    }
+                }
+            }
+            if (hasUpper) {
+                upper.positions[i] = best->upperPos;
+                upper.normals[i] = best->upperNrm;
+            }
+            if (hasMouth) {
+                mouth.positions[i] = best->mouthPos;
+                mouth.normals[i] = best->mouthNrm;
+            }
+            ++matched;
+        }
+        if (matched > 0) {
+            if (hasUpper) pose.morphs[8] = std::move(upper);
+            if (hasMouth) pose.morphs[9] = std::move(mouth);
+        }
+    }
+}
+
 void appendNode(Scene& scene, tinygltf::Model& model, const std::filesystem::path& glbPath,
     ActorRig& rig, int nodeIndex, std::vector<std::optional<std::size_t>>& imageRemap,
     bool animated, bool standing, bool unified = false)
@@ -207,6 +385,10 @@ void appendNode(Scene& scene, tinygltf::Model& model, const std::filesystem::pat
             } else {
                 auto pose = readPoseMesh(model, rig, sources, scene.primitives.size(), nodeIndex, node.skin);
                 pose.weightNode = weightNode;
+                if (nodeAnimated && !character.helmetUpperMorphs.empty())
+                    pose.morphs[8] = loadCompositeMorph(model, sourceMesh, mesh, character.helmetUpperMorphs, pose.source.size());
+                if (nodeAnimated && !character.helmetMouthMorphs.empty())
+                    pose.morphs[9] = loadCompositeMorph(model, sourceMesh, mesh, character.helmetMouthMorphs, pose.source.size());
                 bakeVertices(pose, rig.world, rig.skins, result);
                 if (standing || (unified && nodeAnimated)) streams.emplace_back(sources, scene.primitives.size());
                 if (nodeAnimated) rig.meshes.push_back(std::move(pose));
@@ -249,6 +431,12 @@ void appendNode(Scene& scene, tinygltf::Model& model, const std::filesystem::pat
                 if (name.starts_with("Studio ")) name.remove_prefix(7);
                 if (!outfitSpec.stockingMaterial.empty())
                     result.material.stockings = name == outfitSpec.stockingMaterial;
+                if (!outfitSpec.helmetHiddenMaterial.empty() &&
+                    (name == outfitSpec.helmetHiddenMaterial ||
+                     (name.starts_with(outfitSpec.helmetHiddenMaterial) &&
+                      name.size() > outfitSpec.helmetHiddenMaterial.size() &&
+                      name[outfitSpec.helmetHiddenMaterial.size()] == '.')))
+                    result.hiddenByHelmet = true;
                 if (nodeAnimated && !standing && !outfitSpec.seatedRibbonMaterial.empty() &&
                     material.name == outfitSpec.seatedRibbonMaterial)
                     rig.seatedRibbon = scene.primitives.size();
@@ -313,6 +501,157 @@ std::optional<Bounds> appendGlb(Scene& scene, const std::filesystem::path& path,
     }
     for (int node : roots) appendNode(scene, model, path, rig, node, imageRemap, animated != nullptr, standing, unified);
     return rig.backrest;
+}
+
+std::filesystem::path findWatermelonHelmetGlb(const CharacterSpec& character, const std::filesystem::path& assetsDir,
+    const std::filesystem::path& unifiedAssets)
+{
+    if (character.watermelonHelmetGlb.empty()) return {};
+    if (!assetsDir.empty()) {
+        const auto p = character.accessoriesModelsDir(assetsDir) / character.watermelonHelmetGlb;
+        if (std::filesystem::is_regular_file(p)) return p;
+    }
+    if (!unifiedAssets.empty()) {
+        const auto p = unifiedAssets.parent_path() / "accessories" / character.watermelonHelmetGlb;
+        if (std::filesystem::is_regular_file(p)) return p;
+    }
+    return {};
+}
+
+float measureHeadScale(const Scene& scene, const ActorRig& rig)
+{
+    if (rig.headNode < 0 || std::size_t(rig.headNode) >= rig.world.size()) return 1.f;
+    const XMMATRIX headInv = XMMatrixInverse(nullptr, rig.world.at(rig.headNode));
+    float minX = std::numeric_limits<float>::infinity();
+    float maxX = -std::numeric_limits<float>::infinity();
+    for (const auto& primitive : scene.primitives) {
+        if (primitive.material.zzzKind != ZzzKind::face) continue;
+        const auto& verts = primitive.sharedVertices ? scene.primitives.at(*primitive.sharedVertices).vertices : primitive.vertices;
+        for (const auto vi : primitive.indices) {
+            const auto& p = verts[vi].position;
+            const XMVECTOR lp = XMVector3TransformCoord(XMVectorSet(p[0], p[1], p[2], 1.f), headInv);
+            const float x = XMVectorGetX(lp);
+            minX = std::min(minX, x);
+            maxX = std::max(maxX, x);
+        }
+        break;
+    }
+    if (!std::isfinite(minX) || maxX <= minX) return 1.f;
+    constexpr float schoolFaceWidth = 0.1554f;
+    return std::clamp((maxX - minX) / schoolFaceWidth, 0.85f, 1.15f);
+}
+
+void computeQuantizedSmoothNormals(std::vector<Vertex>& vertices)
+{
+    struct PosKey {
+        std::int64_t x, y, z;
+        bool operator==(const PosKey&) const = default;
+    };
+    struct PosHash {
+        std::size_t operator()(const PosKey& k) const noexcept
+        {
+            std::size_t h = std::hash<std::int64_t>{}(k.x);
+            h ^= std::hash<std::int64_t>{}(k.y) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h ^= std::hash<std::int64_t>{}(k.z) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    const auto quantize = [](const std::array<float, 3>& p) -> PosKey {
+        return {std::llround(double(p[0]) * 10000.0), std::llround(double(p[1]) * 10000.0),
+            std::llround(double(p[2]) * 10000.0)};
+    };
+    std::unordered_map<PosKey, std::array<double, 3>, PosHash> accum;
+    accum.reserve(vertices.size());
+    for (const auto& v : vertices) {
+        auto& sum = accum[quantize(v.position)];
+        sum[0] += v.normal[0];
+        sum[1] += v.normal[1];
+        sum[2] += v.normal[2];
+    }
+    for (auto& v : vertices) {
+        const auto& sum = accum[quantize(v.position)];
+        const double len = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+        if (len > 1e-4) v.smoothNormal = {float(sum[0] / len), float(sum[1] / len), float(sum[2] / len)};
+    }
+}
+
+void appendWatermelonHelmet(Scene& scene, const std::filesystem::path& assetsDir,
+    const std::filesystem::path& unifiedAssets, ActorRig& rig, bool standing, bool unified)
+{
+    if (rig.headNode < 0) return;
+    const auto glbPath = findWatermelonHelmetGlb(scene.character(), assetsDir, unifiedAssets);
+    if (glbPath.empty()) return;
+
+    tinygltf::TinyGLTF loader;
+    tinygltf::Model model;
+    std::string error, warning;
+    const auto bytes = readFile(glbPath);
+    if (!loader.LoadBinaryFromMemory(&model, &error, &warning, bytes.data(), unsigned(bytes.size())))
+        throw std::runtime_error("Could not read " + glbPath.string() + ": " + error);
+
+    const float scale = measureHeadScale(scene, rig);
+    // Canonical head space (+X=char left, +Y=up, +Z=forward) -> head bone local space.
+    XMMATRIX axisMap = XMMatrixIdentity();
+    if (standing) axisMap = XMMatrixRotationY(XM_PI);
+    else if (unified) axisMap = XMMatrixRotationX(-XM_PIDIV2);
+    const XMMATRIX canonicalToHead = XMMatrixScaling(scale, scale, scale) * axisMap;
+
+    std::vector<std::optional<std::size_t>> imageRemap(model.images.size());
+    for (const auto& node : model.nodes) {
+        if (node.mesh < 0) continue;
+        const auto& sourceMesh = model.meshes.at(node.mesh);
+        for (const auto& mesh : sourceMesh.primitives) {
+            if (mesh.mode != TINYGLTF_MODE_TRIANGLES) continue;
+            const auto sources = poseSources(mesh, false, {-1, -1, -1, -1, -1, -1, -1, -1});
+            PoseMesh pose = readPoseMesh(model, rig, sources, scene.primitives.size(), rig.headNode, -1);
+            for (auto& v : pose.source) {
+                XMFLOAT3 p, n;
+                XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(v.position[0], v.position[1], v.position[2], 1.f), canonicalToHead));
+                XMStoreFloat3(&n, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(v.normal[0], v.normal[1], v.normal[2], 0.f), axisMap)));
+                v.position = {p.x, p.y, p.z};
+                v.normal = {n.x, n.y, n.z};
+                v.smoothNormal = v.normal;
+            }
+            computeQuantizedSmoothNormals(pose.source);
+
+            Primitive result;
+            result.animated = true;
+            result.watermelonHelmet = true;
+            result.material.isCharacter = true;
+            result.material.zzzKind = ZzzKind::accessory;
+            result.material.outlineScale = 0.88f;
+            if (mesh.indices >= 0) {
+                const Accessor indices(model, mesh.indices);
+                for (std::size_t i = 0; i < indices.accessor.count; ++i) result.indices.push_back(indices.integer(i));
+            } else {
+                const auto count = model.accessors.at(sources.position).count;
+                for (std::uint32_t i = 0; i < count; ++i) result.indices.push_back(i);
+            }
+            if (mesh.material >= 0) {
+                const auto& material = model.materials.at(mesh.material);
+                const auto& pbr = material.pbrMetallicRoughness;
+                for (std::size_t i = 0; i < 4; ++i) result.material.color[i] = float(pbr.baseColorFactor.at(i));
+                const auto texture = pbr.baseColorTexture.index;
+                if (texture >= 0) {
+                    const auto source = model.textures.at(texture).source;
+                    if (source >= 0) {
+                        auto& mapped = imageRemap.at(std::size_t(source));
+                        if (!mapped) {
+                            auto& img = model.images.at(std::size_t(source));
+                            if (img.component != 4 || img.bits != 8)
+                                throw std::runtime_error("Expected an RGBA8 texture in " + glbPath.string());
+                            mapped = scene.images.size();
+                            scene.images.push_back({img.width, img.height, std::move(img.image)});
+                        }
+                        result.material.image = *mapped;
+                    }
+                }
+            }
+            bakeVertices(pose, rig.world, rig.skins, result);
+            rig.meshes.push_back(std::move(pose));
+            scene.primitives.push_back(std::move(result));
+        }
+    }
 }
 
 PixelImage solidPixel(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a)
@@ -398,6 +737,7 @@ Scene loadCharacterScene(const CharacterSpec& character, const std::filesystem::
     // The VRM 0.x standing source faces -Z. The seated export faces +Z.
     if (standing) result.rig_->root = XMMatrixRotationY(XM_PI);
     appendGlb(result, (standing ? standingAssets : seatedDir) / outfitSpec.glbFilename, result.rig_.get(), standing);
+    appendWatermelonHelmet(result, assetsDir, {}, *result.rig_, standing, false);
     if (standing) {
         result.standingBounds_ = result.rig_->measureStanding(result.primitives);
         result.animateStanding(0, {}, {}, false);
@@ -439,6 +779,8 @@ Scene loadUnifiedScene(const CharacterSpec& character, const std::filesystem::pa
     auto glb = unifiedAssets / outfitSpec.glbFilename;
     if (!std::filesystem::is_regular_file(glb)) glb = unifiedAssets / "Classroom.glb";
     appendGlb(result, glb, result.rig_.get(), false, true);
+    transferHelmetExpressionMorphs(result, assetsDir, *result.rig_);
+    appendWatermelonHelmet(result, assetsDir, unifiedAssets, *result.rig_, false, true);
     result.standingRootOffset_ = result.rig_->standingRootOffset;
     if (!outfitSpec.stockingMaterial.empty() &&
         std::none_of(result.primitives.begin(), result.primitives.end(),

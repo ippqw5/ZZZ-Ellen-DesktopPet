@@ -170,6 +170,7 @@ DesktopSettings loadDesktopSettings(const CharacterSpec& character, const Profil
     result.clickThrough = window.value("mousePassthrough", false);
     result.showFps = window.value("showFps", false);
     result.avatarPerspective = window.value("avatarPerspective", true);
+    result.watermelonHelmet = window.value("watermelonHelmet", false);
     result.agentEnabled = window.value("agentEnabled", true);
     result.workspacePersonaMode = normalizeWorkspacePersonaMode(window.value("workspacePersonaMode", std::string{"light"}));
     result.fastVoiceCommands = window.value("fastVoiceCommands", true);
@@ -202,6 +203,7 @@ void saveWindowSettings(const CharacterSpec& character, const ProfilePaths& prof
          {"frameRateLimit", settings.frameRateLimit}, {"avatarScale", settings.avatarScale},
          {"showFps", settings.showFps},
          {"avatarPerspective", settings.avatarPerspective},
+         {"watermelonHelmet", settings.watermelonHelmet},
          {"agentEnabled", settings.agentEnabled},
          {"workspacePersonaMode", normalizeWorkspacePersonaMode(settings.workspacePersonaMode)},
          {"fastVoiceCommands", settings.fastVoiceCommands},

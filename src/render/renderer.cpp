@@ -360,7 +360,9 @@ std::size_t Renderer::addScene(const Scene& scene)
             for (const auto& vertex : primitive.vertices) {
                 if (bounds) {
                     drawDepth += project(vertex.position, eye);
-                    floor = std::min(floor, project(vertex.position, up));
+                    if (!primitive.watermelonHelmet) floor = std::min(floor, project(vertex.position, up));
+                } else if (primitive.watermelonHelmet) {
+                    drawDepth += project(vertex.position, eye);
                 } else {
                     drawDepth += includePoint(vertex.position);
                 }
@@ -380,6 +382,8 @@ std::size_t Renderer::addScene(const Scene& scene)
             drawDepth,
             i,
             primitive.seatedOnly,
+            primitive.watermelonHelmet,
+            primitive.hiddenByHelmet,
         });
     }
     if (scene.hasUnifiedCamera() && bounds) {
@@ -405,7 +409,7 @@ std::size_t Renderer::addScene(const Scene& scene)
     buffers.pickupCoverage = bounds ? bounds->pickup : buffers.extents;
     Bounds worldBox{{inf, inf, inf}, {-inf, -inf, -inf}};
     for (const auto& primitive : scene.primitives) {
-        if (primitive.sharedVertices) continue;
+        if (primitive.sharedVertices || primitive.watermelonHelmet) continue;
         for (std::size_t a = 0; a < 3; ++a) {
             worldBox.minimum[a] = std::min(worldBox.minimum[a], primitive.bounds.minimum[a]);
             worldBox.maximum[a] = std::max(worldBox.maximum[a], primitive.bounds.maximum[a]);
@@ -444,10 +448,19 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
     if (hasUnifiedCam) {
         fitUnifiedCamera(buffers, *buffers.unifiedCamera, useIsotropicCam);
     }
+    const auto skipHelmet = [&](bool isHelmet, bool hiddenByHelmet) {
+        return (isHelmet && !watermelonHelmet_) || (hiddenByHelmet && watermelonHelmet_);
+    };
     const auto skipBaseDraw = [&](const Draw& draw) {
         if (draw.seatedOnly && !buffers.showSeatedProps) return true;
+        if (skipHelmet(draw.watermelonHelmet, draw.hiddenByHelmet)) return true;
         if (draw.material.skipWhenZzz && buffers.hasZzzMaps) return true;
         if (hasOverlay && (draw.material.isCharacter || actorOverlay->hideChair)) return true;
+        return false;
+    };
+    const auto skipOverlayDraw = [&](const Draw& draw) {
+        if (skipHelmet(draw.watermelonHelmet, draw.hiddenByHelmet)) return true;
+        if (draw.material.skipWhenZzz && actorBuf->hasZzzMaps) return true;
         return false;
     };
     const auto encoder = queue_->createCommandEncoder();
@@ -462,7 +475,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
     }
     if (hasOverlay) {
         for (const auto& draw : actorBuf->draws) {
-            if (draw.material.skipWhenZzz && actorBuf->hasZzzMaps) continue;
+            if (skipOverlayDraw(draw)) continue;
             const auto& primitive = actorOverlay->pose->primitives.at(draw.primitive);
             if (primitive.animated && !primitive.sharedVertices)
                 check(encoder->uploadBufferData(draw.vertices, 0, primitive.vertices.size() * sizeof(Vertex),
@@ -484,7 +497,8 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         };
         if (pose) {
             for (const auto& primitive : pose->primitives) {
-                if (primitive.sharedVertices || (primitive.seatedOnly && !buffers.showSeatedProps))
+                if (primitive.sharedVertices || (primitive.seatedOnly && !buffers.showSeatedProps) ||
+                    skipHelmet(primitive.watermelonHelmet, primitive.hiddenByHelmet))
                     continue;
                 if (hasOverlay && (primitive.material.isCharacter || actorOverlay->hideChair))
                     continue;
@@ -493,7 +507,8 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         }
         if (hasOverlay) {
             for (const auto& primitive : actorOverlay->pose->primitives) {
-                if (primitive.sharedVertices) continue;
+                if (primitive.sharedVertices || skipHelmet(primitive.watermelonHelmet, primitive.hiddenByHelmet))
+                    continue;
                 includeBox(primitive.bounds);
             }
         }
@@ -569,7 +584,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
         }
         if (hasOverlay) {
             for (const auto& draw : actorBuf->draws) {
-                if (draw.material.skipWhenZzz && actorBuf->hasZzzMaps) continue;
+                if (skipOverlayDraw(draw)) continue;
                 drawShadow(draw);
             }
         }
@@ -710,7 +725,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
     }
     if (hasOverlay) {
         for (const auto& draw : actorBuf->draws) {
-            if ((draw.material.skipWhenZzz && actorBuf->hasZzzMaps) || draw.material.alpha == AlphaMode::blend) continue;
+            if (skipOverlayDraw(draw) || draw.material.alpha == AlphaMode::blend) continue;
             bindAndDraw(*actorBuf, draw, false);
         }
     }
@@ -722,7 +737,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
     }
     if (hasOverlay && actorBuf->hasZzzMaps) {
         for (const auto& draw : actorBuf->draws) {
-            if ((draw.material.skipWhenZzz && actorBuf->hasZzzMaps) ||
+            if (skipOverlayDraw(draw) ||
                 draw.material.alpha == AlphaMode::blend || draw.material.outlineScale <= 0.f) continue;
             bindAndDraw(*actorBuf, draw, true);
         }
@@ -733,7 +748,7 @@ void Renderer::render(const Scene* pose, std::size_t scene, bool opaque, bool pr
     }
     if (hasOverlay) {
         for (const auto& draw : actorBuf->draws) {
-            if ((draw.material.skipWhenZzz && actorBuf->hasZzzMaps) || draw.material.alpha != AlphaMode::blend) continue;
+            if (skipOverlayDraw(draw) || draw.material.alpha != AlphaMode::blend) continue;
             bindAndDraw(*actorBuf, draw, false);
         }
     }

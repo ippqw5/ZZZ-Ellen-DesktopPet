@@ -29,7 +29,8 @@ assets/
     ├── models/
     │   ├── seated/          # School.glb, Maid.glb, Props.glb（纯坐姿回退模型）
     │   ├── standing/        # School.glb, Maid.glb（站姿待机与拎起弹簧骨骼模型）
-    │   └── classroom/       # School.glb, Maid.glb（统一站坐过渡、座椅与棒棒糖模型）
+    │   ├── classroom/       # School.glb, Maid.glb（统一站坐过渡、座椅与棒棒糖模型）
+    │   └── accessories/     # watermelon_helmet.glb（可选西瓜头盔配饰）
     ├── textures/
     │   ├── shared/          # Female_Face_Lightmap.png, Eff_MatCap_019.png
     │   ├── school/          # EllenOnCampus_Body_{1,2,3}_{N,M,A}.png
@@ -66,9 +67,9 @@ cmake --build build --config Release --target zzz-ellen-desktop-pet
 # 默认透明桌宠启动（限制 60 FPS）
 .\build\Release\zzz-ellen-desktop-pet.exe --fps 60
 
-# 启动时指定服装与初始姿势
+# 启动时指定服装、初始姿势或佩戴西瓜头盔（可用 --no-watermelon-helmet 显式关闭）
 .\build\Release\zzz-ellen-desktop-pet.exe --outfit school --fps 60
-.\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose seated --fps 60
+.\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose seated --watermelon-helmet --fps 60
 
 # 指定自定义资源目录或独立配置目录
 .\build\Release\zzz-ellen-desktop-pet.exe --assets .\assets --data-dir .\out\test-profile
@@ -96,8 +97,9 @@ cmake --build build --config Release --target zzz-ellen-desktop-pet
 ```powershell
 New-Item -ItemType Directory -Force out | Out-Null
 
-# 离屏渲染 PNG（支持 --outfit school|maid、--pose standing|seated|drag、--render-time）
+# 离屏渲染 PNG（支持 --outfit school|maid、--pose standing|seated|drag、--watermelon-helmet、--render-time）
 .\build\Release\zzz-ellen-desktop-pet.exe --outfit school --pose standing --render out\school-stand.png
+.\build\Release\zzz-ellen-desktop-pet.exe --outfit school --pose standing --watermelon-helmet --render out\school-stand-helmet.png
 .\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose seated --render out\maid-seated.png
 .\build\Release\zzz-ellen-desktop-pet.exe --outfit maid --pose drag --render-time 0.75 --render out\maid-drag.png
 
@@ -114,3 +116,4 @@ New-Item -ItemType Directory -Force out | Out-Null
 
 - **Python 环境配置**。运行 `.\tools\setup-python.ps1` 或 `.\tools\setup-python.bat`。安装档位和便携包的用法见 [Agent 与语音](windows-agent.md)。
 - **Blender 场景导出**。`tools/export_classroom.py` 可从 `ellen-blender-scenes.zip` 中的 Blender 场景工程导出统一站坐（角色、座椅与棒棒糖）GLB 资源到 `assets/ellen/models/classroom`（支持 `--blend`、`--maid-blend`、`--assets`、`--school-pmx`、`--maid-pmx` 参数）。
+- **西瓜头盔配饰生成**。`tools/generate_watermelon_helmet.py`（依赖 Python `numpy` 与 `Pillow`）可程序化生成带斑驳瓜皮与哑光灰橡胶护边的开放式西瓜头盔 GLB，默认输出至 `assets/ellen/models/accessories/watermelon_helmet.glb`（支持 `--output`、`--save-texture`）。

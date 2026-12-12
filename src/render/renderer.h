@@ -64,6 +64,8 @@ public:
     int canvasHeight() const { return canvasHeight_; }
     void setAvatarPerspective(bool enabled) { avatarPerspective_ = enabled; }
     bool avatarPerspective() const { return avatarPerspective_; }
+    void setWatermelonHelmet(bool enabled) { watermelonHelmet_ = enabled; }
+    bool watermelonHelmet() const { return watermelonHelmet_; }
 
 private:
     struct Draw {
@@ -73,6 +75,8 @@ private:
         float depth;
         std::size_t primitive;
         bool seatedOnly = false;
+        bool watermelonHelmet = false;
+        bool hiddenByHelmet = false;
     };
 
     struct Framing {
@@ -115,7 +119,7 @@ private:
     void encodePresentation(rhi::ICommandEncoder* encoder, rhi::ITexture* target) const;
     int canvasWidth_ = 0, canvasHeight_ = 0;
     RenderArea area_;
-    bool stockings_, hasCharLut_ = false, avatarPerspective_ = true;
+    bool stockings_, hasCharLut_ = false, avatarPerspective_ = true, watermelonHelmet_ = false;
     rhi::ComPtr<rhi::IDevice> device_;
     rhi::ComPtr<rhi::ICommandQueue> queue_;
     rhi::ComPtr<rhi::ITexture> color_, coverage_, depth_, shadowMap_, charLut_;

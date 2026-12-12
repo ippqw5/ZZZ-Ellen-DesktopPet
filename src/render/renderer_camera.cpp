@@ -160,7 +160,9 @@ void Renderer::coverPose(const Scene& pose, std::size_t scene)
     const int pad = avatarPerspective_ ? 4 : 2;
     for (const auto& primitive : pose.primitives) {
         if (!primitive.animated || primitive.sharedVertices ||
-            (primitive.seatedOnly && !pose.showSeatedProps()))
+            (primitive.seatedOnly && !pose.showSeatedProps()) ||
+            (primitive.watermelonHelmet && !watermelonHelmet_) ||
+            (primitive.hiddenByHelmet && watermelonHelmet_))
             continue;
         const auto estimate = avatarPerspective_
             ? projectedBoundsPerspective(primitive.bounds, camera.avatarPerspRight, camera.avatarPerspUp, camera.avatarPerspClipW)

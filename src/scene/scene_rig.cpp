@@ -224,12 +224,14 @@ void MotionClip::sample(double seconds, std::vector<LocalTransform>& pose, bool 
 }
 
 void bakeVertices(const PoseMesh& mesh, const std::vector<XMMATRIX>& world, const std::vector<SkinPose>& skins,
-    Primitive& primitive, float blink, const MouthPose& mouth, const std::array<float, 2>& extra)
+    Primitive& primitive, float blink, const MouthPose& mouth, const std::array<float, 2>& extra,
+    const std::array<float, 2>& expression)
 {
     auto& vertices = primitive.vertices;
     const auto rigid = matrices(world.at(mesh.node));
     const auto* skin = mesh.skin >= 0 ? &skins.at(mesh.skin).matrices : nullptr;
-    const std::array weights{blink, mouth[0], mouth[1], mouth[2], mouth[3], mouth[4], extra[0], extra[1]};
+    const std::array weights{blink, mouth[0], mouth[1], mouth[2], mouth[3], mouth[4], extra[0], extra[1],
+        expression[0], expression[1]};
     std::array<std::size_t, weights.size()> active{};
     std::size_t count = 0;
     for (std::size_t j = 0; j < weights.size(); ++j)
@@ -379,8 +381,15 @@ void ActorRig::updateSkins()
             skin.matrices[i] = matrices(skin.bind[i].inverseBind * world.at(skin.bind[i].node));
 }
 
-void ActorRig::applyMeshes(std::vector<Primitive>& primitives, float blinkWeight, const MouthPose& mouth) const
+void ActorRig::applyMeshes(std::vector<Primitive>& primitives, float blinkWeight, const MouthPose& mouth,
+    bool helmetExpression) const
 {
+    std::array<float, 2> expression{};
+    if (helmetExpression) {
+        const float maxMouth = std::max({mouth[0], mouth[1], mouth[2], mouth[3], mouth[4]});
+        expression[0] = std::clamp(1.f - 0.70f * blinkWeight, 0.f, 1.f);
+        expression[1] = std::clamp(1.f - maxMouth * 2.5f, 0.f, 1.f);
+    }
     for (const auto& mesh : meshes) {
         std::array<float, 2> extra{};
         if (mesh.weightNode >= 0 && std::size_t(mesh.weightNode) < current.size()) {
@@ -388,7 +397,7 @@ void ActorRig::applyMeshes(std::vector<Primitive>& primitives, float blinkWeight
             XMStoreFloat3(&w, current[mesh.weightNode].translation);
             extra = {w.x, w.y};
         }
-        bakeVertices(mesh, world, skins, primitives.at(mesh.primitive), blinkWeight, mouth, extra);
+        bakeVertices(mesh, world, skins, primitives.at(mesh.primitive), blinkWeight, mouth, extra, expression);
     }
     if (seatedRibbon && backrest) {
         // Tuck seated back-ribbon vertices that dip through the front of the backrest.
@@ -464,7 +473,8 @@ void ActorRig::updateMotionWorld()
 }
 
 void ActorRig::animateStanding(std::vector<Primitive>& primitives, double seconds, const PickupMotion& pickup,
-    const MouthPose& mouth, bool simulate, std::optional<ManualIdle> manual, std::optional<double> idleSeconds)
+    const MouthPose& mouth, bool simulate, std::optional<ManualIdle> manual, std::optional<double> idleSeconds,
+    bool helmetExpression)
 {
     const double idleShift = idleSeconds ? (*idleSeconds - seconds) : 0.0;
     if (simulate) {
@@ -489,7 +499,7 @@ void ActorRig::animateStanding(std::vector<Primitive>& primitives, double second
         updateMotionWorld();
     }
     updateSkins();
-    applyMeshes(primitives, blink(seconds), mouth);
+    applyMeshes(primitives, blink(seconds), mouth, helmetExpression);
 }
 
 StandingBounds ActorRig::measureStanding(std::vector<Primitive>& primitives)
@@ -503,7 +513,7 @@ StandingBounds ActorRig::measureStanding(std::vector<Primitive>& primitives)
         updateSkins();
         applyMeshes(primitives, 0);
         for (const auto& primitive : primitives) {
-            if (primitive.sharedVertices) continue;
+            if (primitive.sharedVertices || primitive.watermelonHelmet) continue;
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 bounds.world.minimum[axis] = std::min(bounds.world.minimum[axis], primitive.bounds.minimum[axis]);
                 bounds.world.maximum[axis] = std::max(bounds.world.maximum[axis], primitive.bounds.maximum[axis]);
@@ -549,7 +559,7 @@ StandingBounds ActorRig::measureUnifiedAvatar(std::vector<Primitive>& primitives
         updateSkins();
         applyMeshes(primitives, 0);
         for (const auto& primitive : primitives) {
-            if (primitive.sharedVertices) continue;
+            if (primitive.sharedVertices || primitive.watermelonHelmet) continue;
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 bounds.world.minimum[axis] = std::min(bounds.world.minimum[axis], primitive.bounds.minimum[axis]);
                 bounds.world.maximum[axis] = std::max(bounds.world.maximum[axis], primitive.bounds.maximum[axis]);
@@ -622,7 +632,7 @@ void Scene::animateSeated(double seconds, const MouthPose& mouth)
     const float shake = float(std::sin(seconds * 7)) * ease(phase / .7f) * (1 - ease(phase - 3.5f));
     const SeatedFrame frame{float(std::sin(seconds * 1.55)), shake, seconds};
     rig.updateTransforms([&](const PoseNode& node) { return seconds == 0 ? node.rest : localPose(node, frame); });
-    rig.applyMeshes(primitives, rig.blink(seconds), mouth);
+    rig.applyMeshes(primitives, rig.blink(seconds), mouth, watermelonHelmet_);
 }
 
 std::pair<std::size_t, double> Scene::standingIdle(double seconds)
@@ -650,7 +660,7 @@ void PickupMotion::setHeld(double seconds, bool next)
 void Scene::animateStanding(double seconds, const PickupMotion& pickup, const MouthPose& mouth, bool springs,
     std::optional<ManualIdle> manual, std::optional<double> idleSeconds)
 {
-    rig_->animateStanding(primitives, seconds, pickup, mouth, springs, manual, idleSeconds);
+    rig_->animateStanding(primitives, seconds, pickup, mouth, springs, manual, idleSeconds, watermelonHelmet_);
 }
 
 void Scene::setStandingPlacement(std::array<float, 3> translation, float yawRadians)
@@ -706,7 +716,7 @@ void Scene::animateSeatTransition(double transitionSeconds, double idleSeconds, 
     }
     rig.updateMotionWorld();
     rig.updateSkins();
-    rig.applyMeshes(primitives, rig.blink(idleSeconds), mouth);
+    rig.applyMeshes(primitives, rig.blink(idleSeconds), mouth, watermelonHelmet_);
     if (rig.cameraNode >= 0) {
         const auto& cam = rig.world.at(rig.cameraNode);
         UnifiedCamera next = unifiedCamera_.value_or(UnifiedCamera{});

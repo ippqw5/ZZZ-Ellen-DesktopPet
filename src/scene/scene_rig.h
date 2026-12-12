@@ -91,13 +91,14 @@ struct PoseMesh {
     int node, skin;
     std::vector<Vertex> source;
     std::vector<SkinWeights> weights;
-    std::array<Morph, 8> morphs;
+    std::array<Morph, 10> morphs;
     int weightNode = -1;
 };
 
 void bakeVertices(const PoseMesh& mesh, const std::vector<DirectX::XMMATRIX>& world,
     const std::vector<SkinPose>& skins, Primitive& primitive,
-    float blink = 0, const MouthPose& mouth = {}, const std::array<float, 2>& extra = {});
+    float blink = 0, const MouthPose& mouth = {}, const std::array<float, 2>& extra = {},
+    const std::array<float, 2>& expression = {});
 
 void collectPose(const tinygltf::Model& model, std::vector<PoseNode>& nodes, int index, int parent);
 std::vector<SkinPose> loadSkins(const tinygltf::Model& model);
@@ -145,14 +146,15 @@ struct ActorRig {
         updateWorld(localAt);
         updateSkins();
     }
-    void applyMeshes(std::vector<Primitive>& primitives, float blinkWeight, const MouthPose& mouth = {}) const;
+    void applyMeshes(std::vector<Primitive>& primitives, float blinkWeight, const MouthPose& mouth = {},
+        bool helmetExpression = false) const;
     void blendPose(float weight);
     void sampleStanding(double seconds, double idleSeconds, const PickupMotion& pickup, float pickupWeight,
         std::optional<ManualIdle> manual);
     void updateMotionWorld();
     void animateStanding(std::vector<Primitive>& primitives, double seconds, const PickupMotion& pickup,
         const MouthPose& mouth, bool simulate, std::optional<ManualIdle> manual,
-        std::optional<double> idleSeconds = std::nullopt);
+        std::optional<double> idleSeconds = std::nullopt, bool helmetExpression = false);
     StandingBounds measureStanding(std::vector<Primitive>& primitives);
     StandingBounds measureUnifiedAvatar(std::vector<Primitive>& primitives);
 };

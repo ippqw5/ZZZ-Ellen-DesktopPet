@@ -43,6 +43,7 @@ struct DesktopSettings {
     float avatarScale = 1.f;
     bool showFps = false;
     bool avatarPerspective = true;
+    bool watermelonHelmet = false;
     bool agentEnabled = true;
     std::string workspacePersonaMode = "light"; // "off" | "light" | "full"
     bool fastVoiceCommands = true;

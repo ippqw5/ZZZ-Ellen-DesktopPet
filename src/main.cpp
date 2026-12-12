@@ -96,7 +96,7 @@ int wmain(int argc, wchar_t** argv)
     }
     try {
         bool stockings = true, springs = true;
-        std::optional<bool> perspectiveOverride;
+        std::optional<bool> perspectiveOverride, watermelonHelmetOverride;
         auto smoke = zzz::DesktopCheck::none;
         fs::path assets, standingAssets, unifiedAssets, output, cameraOutput, dataDirectory;
         std::optional<double> renderTime;
@@ -134,10 +134,13 @@ int wmain(int argc, wchar_t** argv)
             else if (arg == L"--springs-off") springs = false;
             else if (arg == L"--perspective") perspectiveOverride = true;
             else if (arg == L"--ortho") perspectiveOverride = false;
+            else if (arg == L"--watermelon-helmet") watermelonHelmetOverride = true;
+            else if (arg == L"--no-watermelon-helmet") watermelonHelmetOverride = false;
             else if (arg == L"--help") {
                 std::printf("zzz-ellen-desktop-pet [--character %s] [--assets <folder>] "
                     "[--outfit <id>] [--pose seated|standing|drag] [--standing-assets <folder>] "
                     "[--unified-assets <folder>] [--perspective|--ortho] "
+                    "[--watermelon-helmet|--no-watermelon-helmet] "
                     "[--render output.png] [--render-time seconds] [--render-width px] [--render-height px] "
                     "[--benchmark-frames count] [--camera-output camera.json] "
                     "[--data-dir <folder>] [--fps limit] "
@@ -185,6 +188,7 @@ int wmain(int argc, wchar_t** argv)
             : zzz::desktopProfile(character, std::move(dataDirectory));
         auto settings = zzz::loadDesktopSettings(character, profile);
         if (perspectiveOverride) settings.avatarPerspective = *perspectiveOverride;
+        if (watermelonHelmetOverride) settings.watermelonHelmet = *watermelonHelmetOverride;
         if (fpsLimit) {
             settings.frameRateLimit = std::clamp(*fpsLimit,
                 zzz::DesktopSettings::minFrameRate, zzz::DesktopSettings::maxFrameRate);
@@ -212,6 +216,8 @@ int wmain(int argc, wchar_t** argv)
         const int initialHeight = renderHeight.value_or(useUnifiedScene ? 768 : 600);
         zzz::Renderer renderer(scene, folder / "ellen.slang", initialWidth, initialHeight, stockings);
         renderer.setAvatarPerspective(settings.avatarPerspective);
+        renderer.setWatermelonHelmet(settings.watermelonHelmet);
+        scene.setWatermelonHelmet(settings.watermelonHelmet);
         std::optional<zzz::Scene> standingOverlayScene;
         std::optional<zzz::ActorOverlay> standingOverlay;
         if (useUnifiedScene) {
@@ -230,6 +236,7 @@ int wmain(int argc, wchar_t** argv)
                 if (const auto& cam = scene.unifiedCamera()) {
                     standingYaw = std::atan2(cam->position[0] - offset[0], cam->position[2] - offset[2]);
                 }
+                standingOverlayScene->setWatermelonHelmet(settings.watermelonHelmet);
                 standingOverlayScene->setStandingPlacement(offset, standingYaw);
                 standingOverlayScene->animateStanding(renderTime.value_or(0.0), {}, {}, springs);
                 standingOverlay = zzz::ActorOverlay{&*standingOverlayScene, overlayGpu, true};
@@ -237,7 +244,7 @@ int wmain(int argc, wchar_t** argv)
             renderer.render(&scene, 0, false, false, nullptr, {}, standingOverlay);
         } else {
             if (pose == L"seated") {
-                if (renderTime) scene.animateSeated(*renderTime);
+                if (renderTime || settings.watermelonHelmet) scene.animateSeated(renderTime.value_or(0.0));
             } else {
                 const auto time = renderTime.value_or(0);
                 const auto pickup = pose == L"drag" ? zzz::PickupMotion{.initialWeight = 1.f, .held = true} : zzz::PickupMotion{};
@@ -248,7 +255,7 @@ int wmain(int argc, wchar_t** argv)
                         info.groups, info.colliders, info.contacts, 1000. * info.skirtMargin);
                 }
             }
-            renderer.render(renderTime || pose != L"seated" ? &scene : nullptr);
+            renderer.render(renderTime || pose != L"seated" || settings.watermelonHelmet ? &scene : nullptr);
         }
         if (benchmarkFrames && *benchmarkFrames > 0) {
             using Clock = std::chrono::steady_clock;

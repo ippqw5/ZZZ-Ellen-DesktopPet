@@ -58,6 +58,7 @@ DesktopPlayback::DesktopPlayback(const CharacterSpec& character, Renderer& rende
 {
     composedPerspective = settings.avatarPerspective;
     renderer.setAvatarPerspective(settings.avatarPerspective);
+    renderer.setWatermelonHelmet(settings.watermelonHelmet);
     localServer.setScreenCaptureAllowed(settings.allowScreenCapture);
     agent.applySettings(settings.workspacePersonaMode, settings.fastVoiceCommands);
     if (scene.hasUnifiedCamera()) {
@@ -224,6 +225,20 @@ void DesktopPlayback::setAvatarPerspective(bool enabled)
     seatedReference.reset();
     if (settingsDialog) settingsDraft.avatarPerspective = settings.avatarPerspective;
     headPat = {};
+    hitRegionDirty = true;
+    move(avatar, lastSeatSeconds.value_or(elapsed()));
+}
+
+void DesktopPlayback::setWatermelonHelmet(bool enabled)
+{
+    if (settings.watermelonHelmet == enabled) return;
+    finishPendingFrame(true);
+    auto changed = settings;
+    changed.watermelonHelmet = enabled;
+    saveWindowSettings(character, profile, changed);
+    settings = changed;
+    renderer.setWatermelonHelmet(settings.watermelonHelmet);
+    if (settingsDialog) settingsDraft.watermelonHelmet = settings.watermelonHelmet;
     hitRegionDirty = true;
     move(avatar, lastSeatSeconds.value_or(elapsed()));
 }
@@ -447,6 +462,10 @@ void DesktopPlayback::select(UINT action, bool fromTray)
         if (!settings.clickThrough)
             setAvatarPerspective(!settings.avatarPerspective);
         break;
+    case toggleWatermelonHelmet:
+        if (!settings.clickThrough)
+            setWatermelonHelmet(!settings.watermelonHelmet);
+        break;
     case stopMotion:
         if (manualIdle || manualRestLocked) {
             manualIdle.reset();
@@ -517,6 +536,9 @@ void DesktopPlayback::menu(std::optional<POINT> position, bool fromTray)
             CheckMenuRadioItem(popup, wearOutfitBase, wearOutfitBase + UINT(character.outfits.size() - 1),
                 wearOutfitBase + UINT(outfit), MF_BYCOMMAND);
         }
+        AppendMenuW(popup, MF_STRING | (settings.watermelonHelmet ? MF_CHECKED : 0),
+            toggleWatermelonHelmet, L"西瓜头盔");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
     }
     if (!settings.clickThrough) {
         AppendMenuW(popup, MF_STRING, toggleFrame, framed ? L"恢复透明桌宠" : L"显示窗口边框");
@@ -888,6 +910,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
             const auto [slot, phase] = Scene::standingIdle(standingTime);
             if (standingTime < 30 || phase >= 1) speech->observeIdle(slot, seconds);
         }
+        active.scene.setWatermelonHelmet(settings.watermelonHelmet);
         active.scene.animateSeatTransition(useStandingActor ? 0.0 : seatTransition, seconds,
             useStandingActor ? MouthPose{} : mouth);
 
@@ -898,6 +921,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
             if (const auto& cam = active.scene.unifiedCamera()) {
                 standingYaw = std::atan2(cam->position[0] - offset[0], cam->position[2] - offset[2]);
             }
+            vrm.scene.setWatermelonHelmet(settings.watermelonHelmet);
             vrm.scene.setStandingPlacement(offset, standingYaw);
             vrm.scene.animateStanding(seconds, pickup, mouth, true, standingIdle, standingTime);
             const bool heldOrBlending = pickup.held || pickup.weight(seconds) > 0.f;
@@ -914,6 +938,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
         auto& active = getVrmStandingScene();
         activePtr = &active;
         headScene = &active.scene;
+        active.scene.setWatermelonHelmet(settings.watermelonHelmet);
         active.scene.animateStanding(seconds, pickup, mouth, true, standingIdle);
         seated = false;
         pose = (pickup.held || pickup.weight(seconds) > 0.f) ? WindowPose::pickup : WindowPose::standing;
@@ -927,6 +952,7 @@ void DesktopPlayback::move(HWND window, double seconds, bool deferReadback)
             const auto [slot, phase] = Scene::standingIdle(seconds);
             if (seconds < 30 || phase >= 1) speech->observeIdle(slot, seconds);
         }
+        active.scene.setWatermelonHelmet(settings.watermelonHelmet);
         if (seated) active.scene.animateSeated(seconds, mouth);
         else active.scene.animateStanding(seconds, pickup, mouth, true, standingIdle);
         pose = seated ? WindowPose::seated : WindowPose::standing;

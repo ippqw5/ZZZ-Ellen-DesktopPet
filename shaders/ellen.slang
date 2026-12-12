@@ -393,6 +393,8 @@ float4 outlineFragmentMain(OutlineVaryings input) : SV_Target
     if (kind == 4) {
         float id = controlM.Sample(surfaceSampler, input.uv).r;
         tint = zzzMaterialSlot(maid, atlas, id).outlineTint;
+    } else if (kind == 5) {
+        tint = srgbToLinear(float3(0.16, 0.22, 0.16));
     }
     float3 color = sampled.rgb * lerp(tint, float3(1.0, 1.0, 1.0), 0.10);
     color = linearToSrgb(color);
@@ -687,6 +689,41 @@ float3 zzzEyeShade(float3 albedoColor, float3 keyTint, float3 ambientTint, int k
     return albedoColor * lerp(float3(1.0, 1.0, 1.0), env, 0.55);
 }
 
+float3 zzzAccessoryShade(float3 normal, float3 albedoColor, float3 lightDir, float3 V,
+    float3 keyTint, float3 ambientTint, out float3 postRim, out float3 outNormal, out float outRimMask)
+{
+    outNormal = normal;
+    float ndotl = dot(normal, lightDir);
+    float halfLambert = ndotl * 0.5 + 0.5;
+    float toShallow = smoothstep(0.32, 0.52, halfLambert);
+    float toLit = smoothstep(0.52, 0.72, halfLambert);
+
+    float3 shadowTint = srgbToLinear(float3(0.72, 0.74, 0.82));
+    float3 shallowTint = srgbToLinear(float3(0.88, 0.90, 0.92));
+    float3 ramp = lerp(shadowTint, shallowTint, toShallow);
+    ramp = lerp(ramp, float3(1.0, 1.0, 1.0), toLit);
+
+    float3 envTint = lerp(ambientTint, keyTint, toLit);
+    float3 color = albedoColor * (ramp * envTint + float3(0.032, 0.044, 0.054));
+
+    // Gentle waxy watermelon rind specular highlight on the lit side
+    float3 H = normalize(lightDir + V);
+    float ndoth = saturate(dot(normal, H));
+    float spec = pow(ndoth, 28.0) * smoothstep(0.10, 0.65, ndotl);
+    color += float3(0.16, 0.18, 0.14) * spec * keyTint;
+
+    // Subtle directional rim matching ZZZ character materials
+    float ndotv = saturate(dot(normal, V));
+    float notUnderside = smoothstep(-0.35, 0.10, normal.y);
+    float rimLightGate = smoothstep(-0.08, 0.62, ndotl);
+    float grazing = pow(1.0 - ndotv, 2.8);
+    float dirWeight = rimLightGate * notUnderside;
+    float3 rimTint = lerp(albedoColor * 0.55 + float3(0.12, 0.14, 0.12), float3(0.92, 0.96, 0.86), 0.65);
+    postRim = rimTint * (0.24 * dirWeight * grazing);
+    outRimMask = 0.58 * dirWeight;
+    return color;
+}
+
 [shader("fragment")]
 float4 fragmentMain(Varyings input, bool frontFace : SV_IsFrontFace) : SV_Target
 {
@@ -713,6 +750,8 @@ float4 fragmentMain(Varyings input, bool frontFace : SV_IsFrontFace) : SV_Target
             color = zzzFaceShade(input, normal, sampled.rgb, faceLightDir, V, lerp(0.86, 1.0, rawShadow), keyTint);
         } else if (zzzKind == 2 || zzzKind == 3) {
             color = zzzEyeShade(sampled.rgb, keyTint, ambientTint, zzzKind, zzzKind == 2 ? 1.0 : lerp(0.75, 1.0, rawShadow));
+        } else if (zzzKind == 5) {
+            color = zzzAccessoryShade(normal, sampled.rgb, bodyLightDir, V, keyTint, ambientTint, postRim, outNormal, outRimMask);
         } else {
             color = zzzBodyShade(input, normal, sampled.rgb, bodyLightDir, V, 1.0, keyTint, ambientTint, postRim, outNormal, outRimMask);
         }
@@ -780,6 +819,8 @@ ZzzGbufferOut zzzGbufferFragmentMain(Varyings input, bool frontFace : SV_IsFront
     } else if (zzzKind == 2 || zzzKind == 3) {
         color = zzzEyeShade(sampled.rgb, keyTint, ambientTint, zzzKind, zzzKind == 2 ? 1.0 : lerp(0.75, 1.0, rawShadow));
         lutBypass = (zzzKind == 2) ? 0.65 : 0.15;
+    } else if (zzzKind == 5) {
+        color = zzzAccessoryShade(normal, sampled.rgb, bodyLightDir, V, keyTint, ambientTint, rimColor, outNormal, rimMask);
     } else if (zzzKind > 0 && zzzParams.w > 0.5) {
         color = zzzBodyShade(input, normal, sampled.rgb, bodyLightDir, V, 1.0, keyTint, ambientTint, rimColor, outNormal, rimMask);
     } else {
@@ -809,6 +850,8 @@ ZzzGbufferOut zzzOutlineFragmentMain(OutlineVaryings input)
     if (kind == 4) {
         float id = controlM.Sample(surfaceSampler, input.uv).r;
         tint = zzzMaterialSlot(maid, atlas, id).outlineTint;
+    } else if (kind == 5) {
+        tint = srgbToLinear(float3(0.16, 0.22, 0.16));
     }
     float3 color = sampled.rgb * lerp(tint, float3(1.0, 1.0, 1.0), 0.10);
 

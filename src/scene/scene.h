@@ -81,6 +81,8 @@ struct Primitive {
     Bounds bounds{};
     bool animated = false;
     bool seatedOnly = false;
+    bool watermelonHelmet = false;
+    bool hiddenByHelmet = false;
     std::optional<std::size_t> sharedVertices;
 };
 
@@ -137,6 +139,8 @@ struct Scene {
     std::array<float, 3> standingRootOffset() const { return standingRootOffset_; }
     bool hasUnifiedCamera() const { return unifiedCamera_.has_value(); }
     bool showSeatedProps() const { return seatedPropsVisible_; }
+    void setWatermelonHelmet(bool enabled) { watermelonHelmet_ = enabled; }
+    bool watermelonHelmet() const { return watermelonHelmet_; }
 
     std::vector<PixelImage> images{PixelImage{}};
     std::vector<Primitive> primitives;
@@ -147,6 +151,7 @@ private:
     const CharacterSpec* character_ = &defaultCharacter();
     std::size_t outfit_ = 0;
     bool seatedPropsVisible_ = true;
+    bool watermelonHelmet_ = false;
     std::optional<StandingBounds> standingBounds_;
     std::optional<UnifiedCamera> unifiedCamera_;
     std::array<float, 3> standingRootOffset_{0.f, 0.f, 0.f};

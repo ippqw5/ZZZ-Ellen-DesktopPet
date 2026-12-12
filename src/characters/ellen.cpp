@@ -60,6 +60,7 @@ CharacterSpec buildEllenCharacter()
 
     spec.profileDirName = "ellen";
     spec.seatedPropsGlb = "Props.glb";
+    spec.watermelonHelmetGlb = "watermelon_helmet.glb";
     spec.faceLightmapFilename = "Female_Face_Lightmap.png";
     spec.metalMatcapFilename = "Eff_MatCap_019.png";
 
@@ -85,6 +86,20 @@ CharacterSpec buildEllenCharacter()
     spec.canonicalMorphs = {"Blink", "A", "I", "U", "E", "O", "Seated_HipSeatFit", "Seated_SkirtFit"};
     spec.vrmMorphs = {"まばたき", "あ", "い", "う", "え", "お", "Breeze crest", "Breeze trough"};
     spec.altSeatedMorphs = {"", "", "", "", "", "", "Seated_MaidContact", "Seated_MaidSkirtFit"};
+    // Goofy/dazed expression when wearing the watermelon helmet: soft troubled brows, softened blank eyes,
+    // and a tiny bewildered open mouth showing her little shark teeth.
+    spec.helmetUpperMorphs = {
+        {"困る", 0.85f},
+        {"上", 0.15f},
+        {"眼角下", 0.70f},
+        {"びっくり右", 0.55f},
+        {"びっくり左", 0.55f},
+    };
+    spec.helmetMouthMorphs = {
+        {"▲", 0.58f},
+        {"口横狭め", 0.70f},
+        {"口角下げ", 0.18f},
+    };
 
     OutfitSpec school{};
     school.id = "school";
@@ -109,6 +124,7 @@ CharacterSpec buildEllenCharacter()
     maid.stockingMaterial = "足";
     maid.stockingShaderVariant = 1.0f;
     maid.seatedRibbonMaterial = "Studio 带";
+    maid.helmetHiddenMaterial = "头饰";
     maid.materialRules = makeMaidMaterialRules();
     maid.springPickupMargin = 0.045f;
     maid.rearSkirtWeights = {

@@ -51,6 +51,7 @@ enum MenuAction : UINT {
     stopMotion,
     toggleFps,
     togglePerspective,
+    toggleWatermelonHelmet,
     wearOutfitBase = 100,
     playIdleBase = 200,
     playSeated = 250,
@@ -243,6 +244,7 @@ struct DesktopPlayback {
     DesktopScene& getUnifiedScene();
     DesktopScene& getScene(bool seated);
     void setAvatarPerspective(bool enabled);
+    void setWatermelonHelmet(bool enabled);
     void zoom(int delta, POINT cursor);
     void setTopmost();
     void placeFpsOverlay();

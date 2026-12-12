@@ -217,6 +217,7 @@ bool DesktopPlayback::hasSettingsDiff() const
         std::abs(draft.avatarScale - settings.avatarScale) > 1e-4f ||
         draft.showFps != settings.showFps ||
         draft.avatarPerspective != settings.avatarPerspective ||
+        draft.watermelonHelmet != settings.watermelonHelmet ||
         draft.agentEnabled != settings.agentEnabled ||
         draft.workspacePersonaMode != settings.workspacePersonaMode ||
         draft.fastVoiceCommands != settings.fastVoiceCommands ||
@@ -265,6 +266,7 @@ void DesktopPlayback::applySettings()
         if (draft.frameRateLimit != settings.frameRateLimit || draft.avatarScale != settings.avatarScale ||
             draft.showFps != settings.showFps ||
             draft.avatarPerspective != settings.avatarPerspective ||
+            draft.watermelonHelmet != settings.watermelonHelmet ||
             draft.agentEnabled != settings.agentEnabled ||
             draft.workspacePersonaMode != settings.workspacePersonaMode ||
             draft.fastVoiceCommands != settings.fastVoiceCommands ||
@@ -274,18 +276,23 @@ void DesktopPlayback::applySettings()
             changed.avatarScale = draft.avatarScale;
             changed.showFps = draft.showFps;
             changed.avatarPerspective = draft.avatarPerspective;
+            changed.watermelonHelmet = draft.watermelonHelmet;
             changed.agentEnabled = draft.agentEnabled;
             changed.workspacePersonaMode = draft.workspacePersonaMode;
             changed.fastVoiceCommands = draft.fastVoiceCommands;
             changed.allowScreenCapture = draft.allowScreenCapture;
             saveWindowSettings(character, profile, changed);
             const bool perspectiveChanged = settings.avatarPerspective != changed.avatarPerspective;
+            const bool helmetChanged = settings.watermelonHelmet != changed.watermelonHelmet;
             const bool agentDisabled = settings.agentEnabled && !changed.agentEnabled;
             const bool agentReenabled = !settings.agentEnabled && changed.agentEnabled;
             settings = changed;
             if (perspectiveChanged) {
                 renderer.setAvatarPerspective(settings.avatarPerspective);
                 seatedReference.reset();
+            }
+            if (helmetChanged) {
+                renderer.setWatermelonHelmet(settings.watermelonHelmet);
             }
             localServer.setScreenCaptureAllowed(settings.allowScreenCapture);
             agent.applySettings(settings.workspacePersonaMode, settings.fastVoiceCommands);
@@ -420,6 +427,7 @@ void DesktopPlayback::drawSettings()
                     ImGui::TextDisabled("固定窗口 %d × %d", avatarClientSize.width, avatarClientSize.height);
                     ImGui::Spacing();
                     ImGui::Checkbox("透视镜头（关闭则切为正交）", &settingsDraft.avatarPerspective);
+                    ImGui::Checkbox("佩戴西瓜头盔", &settingsDraft.watermelonHelmet);
                     ImGui::Spacing();
                     ImGui::Separator();
                     ImGui::Spacing();
