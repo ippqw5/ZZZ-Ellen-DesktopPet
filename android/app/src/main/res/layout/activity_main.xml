@@ -212,6 +212,25 @@
                 android:layout_width="0dp"
                 android:layout_weight="0.85"
                 android:layout_height="wrap_content"
+                android:text="@string/fps_limit"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <Button android:id="@+id/fps_30" style="@style/EllenPetOption" />
+            <Button android:id="@+id/fps_60" style="@style/EllenPetOption" />
+            <Button android:id="@+id/fps_120" style="@style/EllenPetOption" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_weight="0.85"
+                android:layout_height="wrap_content"
                 android:text="@string/outfit_label"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />

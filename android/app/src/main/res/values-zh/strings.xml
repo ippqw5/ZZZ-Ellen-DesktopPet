@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="fps_limit">帧率上限</string>
     <string name="app_name">艾莲·乔</string>
     <string name="title">艾莲·乔</string>
     <string name="subtitle">维多利亚家政 · 3D 桌宠</string>

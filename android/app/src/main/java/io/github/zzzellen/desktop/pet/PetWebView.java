@@ -29,6 +29,7 @@ final class PetWebView extends WebView {
     private boolean held;
     private float yaw, pitch;
     private boolean enhancedRendering = true;
+    private int frameRateCap = 30;
     private String motion = "auto";
     private PetOverlayService.Appearance appearance = new PetOverlayService.Appearance(false, false, false);
 
@@ -77,6 +78,15 @@ final class PetWebView extends WebView {
         }
         this.held = held;
         syncRendererHeld();
+    }
+
+    void setFrameRateCap(int fps) {
+        frameRateCap = fps;
+        syncFrameRateCap();
+    }
+
+    private void syncFrameRateCap() {
+        evaluateJavascript("window.ellenPet && window.ellenPet.setFrameRateCap(" + frameRateCap + ")", null);
     }
 
     void setEnhancedRendering(boolean enhanced) {
@@ -222,6 +232,7 @@ final class PetWebView extends WebView {
             syncRendererPause();
             syncRendererHeld();
             syncRendererMode();
+            syncFrameRateCap();
             syncRendererMotion();
             syncRendererAppearance();
             setCamera(yaw, pitch);

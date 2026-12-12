@@ -61,6 +61,7 @@ public final class PetOverlayService extends Service {
     static final String PREFS_NAME = "overlay";
     static final String VOICE_ENABLED = "voice_enabled";
     static final String ENHANCED_RENDERING = "enhanced_rendering";
+    private static final String FRAME_RATE_CAP = "frame_rate_cap";
     static final String ACTION_DOCK_ENABLED = "action_dock_enabled";
     private static final String BUBBLE_ENABLED = "bubble_enabled";
     private static final String MAID_OUTFIT = "maid_outfit";
@@ -263,6 +264,24 @@ public final class PetOverlayService extends Service {
                 }
             });
         }
+    }
+
+    static int getFrameRateCap(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getInt(FRAME_RATE_CAP, 30);
+    }
+
+    static void setFrameRateCap(Context context, int fps) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putInt(FRAME_RATE_CAP, fps).apply();
+        PetOverlayService instance = activeInstance;
+        if (instance != null && instance.pet != null) {
+            instance.applyFrameRateCap(fps);
+            instance.windows.updateViewLayout(instance.pet, instance.params);
+        }
+    }
+
+    private void applyFrameRateCap(int fps) {
+        params.preferredRefreshRate = fps == 120 ? 120f : 0f;
+        pet.setFrameRateCap(fps);
     }
 
     static void setEnhancedRendering(Context context, boolean enhanced) {
@@ -633,6 +652,7 @@ public final class PetOverlayService extends Service {
         pet.setMotion(activeMotion);
         pet.setPetPaused(!canShowPet());
         resizeOverlay();
+        applyFrameRateCap(getFrameRateCap(this));
         windows.addView(pet, params);
         createFloatingBubble(windowContext, overlayType);
         createActionDock(windowContext, overlayType);

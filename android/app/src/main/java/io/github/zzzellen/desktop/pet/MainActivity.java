@@ -189,6 +189,18 @@ public final class MainActivity extends Activity {
         renderStandard.setOnClickListener(v -> selectRenderMode(false));
         renderEnhanced.setOnClickListener(v -> selectRenderMode(true));
         refreshRenderModeButtons(PetOverlayService.isEnhancedRendering(this));
+        TextView[] caps = {findViewById(R.id.fps_30), findViewById(R.id.fps_60), findViewById(R.id.fps_120)};
+        int[] rates = {30, 60, 120};
+        int currentCap = PetOverlayService.getFrameRateCap(this);
+        for (int i = 0; i < caps.length; i++) {
+            int fps = rates[i];
+            caps[i].setText(getString(R.string.fps_option, fps));
+            styleChip(caps[i], fps == currentCap);
+            caps[i].setOnClickListener(v -> {
+                PetOverlayService.setFrameRateCap(this, fps);
+                for (TextView cap : caps) styleChip(cap, cap == v);
+            });
+        }
 
         voiceTalkButton.setOnClickListener(v -> toggleVoiceTalk());
         sendOrStopButton.setOnClickListener(v -> onSendOrStopClicked());

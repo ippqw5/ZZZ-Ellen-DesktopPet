@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="fps_limit">FPS cap</string>
+    <string name="fps_option" translatable="false">%1$d FPS</string>
     <string name="app_name">Ellen Joe</string>
     <string name="title">Ellen Joe</string>
     <string name="subtitle">Victoria Housekeeping · 3D Pet</string>
