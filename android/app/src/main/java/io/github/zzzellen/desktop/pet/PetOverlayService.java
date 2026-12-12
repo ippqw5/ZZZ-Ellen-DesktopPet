@@ -382,6 +382,7 @@ public final class PetOverlayService extends Service {
         if (isShowing()) {
             updateStatus(R.string.pet_hidden);
         }
+        LocalOllamaManager.get(this).onOverlayDestroyed();
         super.onDestroy();
     }
 

@@ -29,9 +29,16 @@ public final class SettingsDebugActivity extends Activity {
     static final String EXTRA_INITIAL_TAB = "initial_tab";
     private static final int REQUEST_RECORD_AUDIO = 10;
 
+    private static final String[][] RECOMMENDED_OLLAMA_MODELS = {
+            {"qwen2.5:1.5b", "极速推荐 · 约 986 MB"},
+            {"qwen2.5:3b", "中文更自然 · 约 1.9 GB"},
+            {"gemma3:4b", "支持看图 · 约 3.3 GB"},
+    };
+
     private final VoiceRecorder debugRecorder = new VoiceRecorder();
     private final Map<String, TextView> presetChips = new LinkedHashMap<>();
     private final Map<String, TextView> emotionChips = new LinkedHashMap<>();
+    private final Map<String, EllenLlmClient.OllamaModel> installedOllamaModels = new LinkedHashMap<>();
 
     private TextView tabBtnSettings;
     private TextView tabBtnDebug;
@@ -41,8 +48,10 @@ public final class SettingsDebugActivity extends Activity {
     // Settings tab views
     private Switch switchLlmEnabled;
     private Switch switchLlmAutoSpeak;
-    private TextView ollamaHintText;
-    private TextView btnOllamaModels;
+    private View ollamaSectionContainer;
+    private LinearLayout ollamaModelsTable;
+    private TextView btnOllamaRefresh;
+    private TextView btnOllamaStop;
     private EditText inputBaseUrl;
     private EditText inputModel;
     private EditText inputApiKey;
@@ -101,11 +110,48 @@ public final class SettingsDebugActivity extends Activity {
         switchTab(initialTab);
     }
 
+    private boolean ollamaTableLoaded;
+    private LocalOllamaManager.PullState currentPullState =
+            new LocalOllamaManager.PullState(false, "", "", 0, false, false, false);
+
+    private final LocalOllamaManager.PullListener pullListener = state -> {
+        boolean wasPulling = currentPullState.pulling;
+        currentPullState = state;
+        refreshOllamaStopButton();
+        renderOllamaModelTable();
+        if (state.completed && wasPulling) {
+            showLlmTestStatus("下载完成：" + state.modelName, false);
+            refreshOllamaModelTableFromServer(false);
+        } else if (state.failed) {
+            showLlmTestStatus(state.statusText, true);
+        } else if (state.paused) {
+            showLlmTestStatus(state.modelName + "：" + state.statusText, false);
+        }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        LocalOllamaManager.get(this).addPullListener(pullListener);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        refreshOllamaStopButton();
+        if (EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId) && !ollamaTableLoaded) {
+            refreshOllamaModelTableFromServer(false);
+        } else {
+            renderOllamaModelTable();
+        }
         refreshMemories();
         refreshDebugDiagnostics();
+    }
+
+    @Override
+    protected void onStop() {
+        LocalOllamaManager.get(this).removePullListener(pullListener);
+        super.onStop();
     }
 
     @Override
@@ -130,8 +176,10 @@ public final class SettingsDebugActivity extends Activity {
     private void initSettingsTab() {
         switchLlmEnabled = findViewById(R.id.switch_llm_enabled);
         switchLlmAutoSpeak = findViewById(R.id.switch_llm_auto_speak);
-        ollamaHintText = findViewById(R.id.ollama_hint_text);
-        btnOllamaModels = findViewById(R.id.btn_ollama_models);
+        ollamaSectionContainer = findViewById(R.id.ollama_section_container);
+        ollamaModelsTable = findViewById(R.id.ollama_models_table);
+        btnOllamaRefresh = findViewById(R.id.btn_ollama_refresh);
+        btnOllamaStop = findViewById(R.id.btn_ollama_stop);
         inputBaseUrl = findViewById(R.id.input_llm_base_url);
         inputModel = findViewById(R.id.input_llm_model);
         inputApiKey = findViewById(R.id.input_llm_api_key);
@@ -147,7 +195,18 @@ public final class SettingsDebugActivity extends Activity {
         inputApiKey.setText(cfg.apiKey);
         inputCallName.setText(cfg.userCallName);
 
-        btnOllamaModels.setOnClickListener(v -> fetchOllamaModels());
+        btnOllamaRefresh.setOnClickListener(v -> refreshOllamaModelTableFromServer(true));
+        btnOllamaStop.setOnClickListener(v -> {
+            if (!LocalOllamaManager.get(this).isManagedProcessAlive()) {
+                showLlmTestStatus("本机 Ollama 当前未运行", false);
+                return;
+            }
+            showLlmTestStatus("正在停止内置 Ollama 并释放内存…", false);
+            LocalOllamaManager.get(this).stopAsync((running, msg) -> {
+                showLlmTestStatus(msg, false);
+                refreshOllamaStopButton();
+            });
+        });
 
         LinearLayout presetContainer = findViewById(R.id.preset_container);
         float d = getResources().getDisplayMetrics().density;
@@ -170,6 +229,13 @@ public final class SettingsDebugActivity extends Activity {
         findViewById(R.id.btn_llm_save).setOnClickListener(v -> {
             EllenLlmConfig next = collectLlmConfig();
             next.save(this);
+            // Switching away from managed local Ollama immediately frees RAM (unless pulling).
+            if ((!next.isOllamaNative() || !LocalOllamaManager.isManagedLocalUrl(next.baseUrl))
+                    && !LocalOllamaManager.get(this).isPulling()) {
+                LocalOllamaManager.get(this).stopAsync(null);
+            }
+            refreshOllamaStopButton();
+            renderOllamaModelTable();
             showLlmTestStatus(next.isReady()
                     ? "已保存配置（" + next.shortBadgeLabel() + " · " + next.model + "）"
                     : "已保存配置（当前未填写 API Key，聊天将回退离线规则）", false);
@@ -186,11 +252,13 @@ public final class SettingsDebugActivity extends Activity {
             EllenConversationManager.get(this).testConnectionAsync(next, new EllenConversationManager.TestCallback() {
                 @Override
                 public void onSuccess(String replyPreview, long elapsedMs) {
+                    refreshOllamaStopButton();
                     showLlmTestStatus("连接成功（" + elapsedMs + " ms）：" + replyPreview, false);
                 }
 
                 @Override
                 public void onError(String error) {
+                    refreshOllamaStopButton();
                     showLlmTestStatus(error, true);
                 }
             });
@@ -253,50 +321,230 @@ public final class SettingsDebugActivity extends Activity {
         for (Map.Entry<String, TextView> entry : presetChips.entrySet()) {
             styleChip(entry.getValue(), entry.getKey().equals(selectedPresetId));
         }
-        boolean isOllama = EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId)
-                || EllenLlmConfig.Preset.CUSTOM.id.equals(selectedPresetId);
-        ollamaHintText.setVisibility(EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId)
-                ? View.VISIBLE : View.GONE);
-        btnOllamaModels.setVisibility(isOllama ? View.VISIBLE : View.GONE);
+        boolean isOllamaPreset = EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId);
+        ollamaSectionContainer.setVisibility(isOllamaPreset ? View.VISIBLE : View.GONE);
+        refreshOllamaStopButton();
+        if (isOllamaPreset) {
+            renderOllamaModelTable();
+            refreshOllamaModelTableFromServer(false);
+        }
     }
 
-    private void fetchOllamaModels() {
+    private void refreshOllamaStopButton() {
+        if (btnOllamaStop == null) return;
+        boolean alive = LocalOllamaManager.get(this).isManagedProcessAlive();
+        btnOllamaStop.setText(alive ? "停止释存" : "已停止");
+        btnOllamaStop.setTextColor(Color.parseColor(alive ? "#FF8FA3" : "#7C6D85"));
+    }
+
+    private void refreshOllamaModelTableFromServer(boolean showFeedback) {
         String url = textOf(inputBaseUrl);
         if (url.isEmpty()) {
             url = EllenLlmConfig.Preset.OLLAMA.defaultBaseUrl;
             inputBaseUrl.setText(url);
         }
-        showLlmTestStatus("正在拉取 Ollama 模型列表…", false);
+        if (showFeedback) {
+            showLlmTestStatus("正在刷新本机模型列表…", false);
+        }
         EllenConversationManager.get(this).listOllamaModelsAsync(url, new EllenLlmClient.ModelsCallback() {
             @Override
             public void onModels(List<EllenLlmClient.OllamaModel> models) {
-                if (models.isEmpty()) {
-                    showLlmTestStatus("已连上 Ollama，但尚未下载任何模型（请先执行 ollama pull qwen2.5:3b）", true);
-                    return;
+                ollamaTableLoaded = true;
+                installedOllamaModels.clear();
+                for (EllenLlmClient.OllamaModel m : models) {
+                    installedOllamaModels.put(m.name, m);
                 }
-                showLlmTestStatus("已发现 " + models.size() + " 个本地 Ollama 模型", false);
-                if (models.size() == 1) {
-                    inputModel.setText(models.get(0).name);
-                    return;
+                refreshOllamaStopButton();
+                renderOllamaModelTable();
+                if (showFeedback) {
+                    showLlmTestStatus("已刷新：本机共有 " + models.size() + " 个已下载模型", false);
                 }
-                String[] labels = new String[models.size()];
-                for (int i = 0; i < models.size(); i++) {
-                    labels[i] = models.get(i).summary;
-                }
-                new AlertDialog.Builder(SettingsDebugActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("选择本地 Ollama 模型")
-                        .setItems(labels, (d, which) -> {
-                            inputModel.setText(models.get(which).name);
-                            showLlmTestStatus("已选择模型：" + models.get(which).name + "，点「保存配置」生效", false);
-                        })
-                        .show();
             }
 
             @Override
             public void onError(String message) {
-                showLlmTestStatus(message, true);
+                refreshOllamaStopButton();
+                renderOllamaModelTable();
+                if (showFeedback) {
+                    showLlmTestStatus(message, true);
+                }
             }
         });
+    }
+
+    private void renderOllamaModelTable() {
+        if (ollamaModelsTable == null || !EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId)) {
+            return;
+        }
+        ollamaModelsTable.removeAllViews();
+
+        // Merge installed models first + recommended catalog (preserving order without duplicates).
+        LinkedHashMap<String, String> rows = new LinkedHashMap<>();
+        for (String[] rec : RECOMMENDED_OLLAMA_MODELS) {
+            rows.put(rec[0], rec[1]);
+        }
+        for (String installedName : installedOllamaModels.keySet()) {
+            if (!rows.containsKey(installedName)) {
+                rows.put(installedName, "本地自定义模型");
+            }
+        }
+
+        String activeModel = textOf(inputModel);
+        String targetUrl = textOf(inputBaseUrl);
+        if (targetUrl.isEmpty()) {
+            targetUrl = LocalOllamaManager.LOCAL_ORIGIN;
+        }
+        final String baseUrlForActions = targetUrl;
+        boolean canDownloadLocally = LocalOllamaManager.get(this).isBundled()
+                && LocalOllamaManager.isManagedLocalUrl(baseUrlForActions);
+
+        float d = getResources().getDisplayMetrics().density;
+        int dp4 = Math.round(4 * d);
+        int dp6 = Math.round(6 * d);
+        int dp8 = Math.round(8 * d);
+        int dp10 = Math.round(10 * d);
+        int dp28 = Math.round(28 * d);
+
+        int idx = 0;
+        for (Map.Entry<String, String> entry : rows.entrySet()) {
+            if (idx++ > 0) {
+                View div = new View(this);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(d)));
+                dlp.topMargin = dp6;
+                dlp.bottomMargin = dp6;
+                div.setLayoutParams(dlp);
+                div.setBackgroundColor(Color.parseColor("#342840"));
+                ollamaModelsTable.addView(div);
+            }
+
+            final String modelName = entry.getKey();
+            final String defaultDesc = entry.getValue();
+            final EllenLlmClient.OllamaModel installed = installedOllamaModels.get(modelName);
+            boolean isInstalled = installed != null;
+            boolean isActive = modelName.equals(activeModel);
+            boolean isPullingThis = currentPullState.pulling && modelName.equals(currentPullState.modelName);
+            boolean isPausedThis = !currentPullState.pulling && currentPullState.paused
+                    && modelName.equals(currentPullState.modelName);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp4, 0, dp4);
+
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            icLp.rightMargin = dp8;
+            infoCol.setLayoutParams(icLp);
+
+            TextView title = new TextView(this);
+            title.setText(modelName);
+            title.setTextSize(13f);
+            title.setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
+            title.setTextColor(Color.parseColor(isActive ? "#FF8FA3" : "#FAF5F8"));
+            infoCol.addView(title);
+
+            TextView sub = new TextView(this);
+            sub.setTextSize(11f);
+            if (isPullingThis) {
+                sub.setText(currentPullState.statusText);
+                sub.setTextColor(Color.parseColor("#7DD3FC"));
+            } else if (isPausedThis) {
+                sub.setText(currentPullState.statusText);
+                sub.setTextColor(Color.parseColor("#FF8FA3"));
+            } else if (isInstalled) {
+                String sizePart = installed.summary.startsWith(modelName)
+                        ? installed.summary.substring(modelName.length()).trim()
+                        : "";
+                sub.setText("已下载 " + sizePart);
+                sub.setTextColor(Color.parseColor("#7DD3FC"));
+            } else {
+                sub.setText("未下载 · " + defaultDesc);
+                sub.setTextColor(Color.parseColor("#8A7A93"));
+            }
+            infoCol.addView(sub);
+            row.addView(infoCol);
+
+            // Right-side action buttons
+            if (isPullingThis) {
+                TextView pauseBtn = makeTableActionChip("暂停", true, dp10, dp28);
+                pauseBtn.setOnClickListener(v -> LocalOllamaManager.get(this).pausePull());
+                row.addView(pauseBtn);
+            } else if (isInstalled) {
+                TextView useBtn = makeTableActionChip(isActive ? "使用中" : "选用", isActive, dp10, dp28);
+                LinearLayout.LayoutParams ulp = (LinearLayout.LayoutParams) useBtn.getLayoutParams();
+                ulp.rightMargin = dp6;
+                useBtn.setOnClickListener(v -> {
+                    inputModel.setText(modelName);
+                    collectLlmConfig().save(this);
+                    renderOllamaModelTable();
+                    showLlmTestStatus("已切换模型：" + modelName, false);
+                });
+                row.addView(useBtn);
+
+                TextView delBtn = makeTableActionChip("删除", false, dp10, dp28);
+                delBtn.setTextColor(Color.parseColor("#FF8FA3"));
+                delBtn.setOnClickListener(v -> confirmDeleteOllamaModel(baseUrlForActions, installed));
+                row.addView(delBtn);
+            } else if (canDownloadLocally) {
+                TextView dlBtn = makeTableActionChip(isPausedThis ? "继续" : "下载", false, dp10, dp28);
+                dlBtn.setBackgroundResource(R.drawable.bg_badge_ice);
+                dlBtn.setTextColor(Color.parseColor("#7DD3FC"));
+                dlBtn.setOnClickListener(v -> {
+                    inputBaseUrl.setText(LocalOllamaManager.LOCAL_ORIGIN);
+                    LocalOllamaManager.get(this).startOrResumePull(modelName);
+                });
+                row.addView(dlBtn);
+            }
+
+            ollamaModelsTable.addView(row);
+        }
+    }
+
+    private TextView makeTableActionChip(String label, boolean active, int padH, int heightPx) {
+        TextView btn = new TextView(this);
+        btn.setText(label);
+        btn.setTextSize(11.5f);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(padH, 0, padH, 0);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, heightPx));
+        styleChip(btn, active);
+        return btn;
+    }
+
+    private void confirmDeleteOllamaModel(String baseUrl, EllenLlmClient.OllamaModel model) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("确认删除模型？")
+                .setMessage("将从手机删除 " + model.summary + " 并释放对应存储空间，之后需要时可重新下载。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    showLlmTestStatus("正在删除 " + model.name + "…", false);
+                    EllenConversationManager.get(this).deleteOllamaModelAsync(
+                            baseUrl, model.name, new EllenLlmClient.DeleteCallback() {
+                                @Override
+                                public void onDeleted(String deletedName) {
+                                    installedOllamaModels.remove(deletedName);
+                                    if (deletedName.equals(textOf(inputModel))) {
+                                        String nextModel = installedOllamaModels.isEmpty()
+                                                ? "" : installedOllamaModels.keySet().iterator().next();
+                                        inputModel.setText(nextModel);
+                                        collectLlmConfig().save(SettingsDebugActivity.this);
+                                    }
+                                    showLlmTestStatus("已删除模型并释放空间：" + deletedName, false);
+                                    renderOllamaModelTable();
+                                    refreshOllamaStopButton();
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                    showLlmTestStatus(message, true);
+                                }
+                            });
+                })
+                .show();
     }
 
     private EllenLlmConfig collectLlmConfig() {

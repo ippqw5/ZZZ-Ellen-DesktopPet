@@ -22,9 +22,9 @@ final class EllenLlmConfig {
 
     enum Preset {
         DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", false),
-        OLLAMA("ollama", "Ollama 本地", "http://127.0.0.1:11434", "qwen2.5:3b", true),
+        OLLAMA("ollama", "Ollama 本地", "http://127.0.0.1:11434", "qwen2.5:1.5b", true),
         SILICONFLOW("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", false),
-        ZHIPU("zhipu", "智谱免费", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", false),
+        ZHIPU("zhipu", "智谱", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", false),
         QWEN("qwen", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", false),
         CUSTOM("custom", "自定义", "http://192.168.1.100:11434/v1", "qwen2.5:7b", false);
 

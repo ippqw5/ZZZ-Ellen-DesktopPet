@@ -34,8 +34,8 @@
     <string name="tab_debug">调试台</string>
     <string name="llm_section_title">LLM 对话大脑</string>
     <string name="llm_section_desc">复用桌面端艾莲人设、绝区零词条与情绪/动作/记忆标签</string>
-    <string name="llm_enable_switch">启用 LLM 对话（兼容 OpenAI 接口）</string>
-    <string name="llm_auto_speak_switch">艾莲回复自动离线朗读</string>
+    <string name="llm_enable_switch">启用智能对话（LLM）</string>
+    <string name="llm_auto_speak_switch">自动语音播报回复</string>
     <string name="llm_base_url_hint">API 地址，如 https://api.deepseek.com/v1</string>
     <string name="llm_model_hint">模型名，如 deepseek-chat</string>
     <string name="llm_api_key_hint">API Key（本地 Ollama 可留空）</string>

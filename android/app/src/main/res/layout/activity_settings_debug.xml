@@ -152,15 +152,77 @@
                         android:orientation="horizontal" />
                 </HorizontalScrollView>
 
-                <TextView
-                    android:id="@+id/ollama_hint_text"
+                <!-- Inline Ollama Local Model Table (only shown in Ollama 本地 preset) -->
+                <LinearLayout
+                    android:id="@+id/ollama_section_container"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Ollama 本地：支持手机本地/USB反代 (http://127.0.0.1:11434) 或电脑局域网 (http://电脑IP:11434)，原生关闭思考加速回复。"
-                    android:textColor="@color/accent_ice"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_input"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:fontFamily="sans-serif-medium"
+                            android:text="本机模型列表"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/btn_ollama_refresh"
+                            android:layout_width="wrap_content"
+                            android:layout_height="26dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_chip_inactive"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="刷新"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/btn_ollama_stop"
+                            android:layout_width="wrap_content"
+                            android:layout_height="26dp"
+                            android:background="@drawable/bg_chip_inactive"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="已停止"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="内置托管：用时自动拉起，退出或切走自动释放内存；支持切页后台下载与暂停续传。"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/ollama_models_table"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -185,36 +247,13 @@
                     android:textColorHint="@color/text_muted"
                     android:textSize="13sp" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <TextView
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="模型名称 (Model)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/btn_ollama_models"
-                        android:layout_width="wrap_content"
-                        android:layout_height="26dp"
-                        android:background="@drawable/bg_badge_ice"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
-                        android:text="拉取 Ollama 模型"
-                        android:textColor="@color/accent_ice"
-                        android:textSize="11sp"
-                        android:visibility="gone" />
-                </LinearLayout>
+                    android:text="模型名称 (Model)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
 
                 <EditText
                     android:id="@+id/input_llm_model"

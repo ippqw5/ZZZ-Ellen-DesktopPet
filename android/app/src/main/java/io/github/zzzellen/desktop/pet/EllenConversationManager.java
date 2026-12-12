@@ -313,7 +313,30 @@ final class EllenConversationManager {
         final EllenReplyParser.SpeechFormatter formatter = new EllenReplyParser.SpeechFormatter(260);
         final Set<String> emittedActions = new HashSet<>();
 
-        llmExecutor.execute(() -> EllenLlmClient.streamChat(config, requestMessages, call, new EllenLlmClient.StreamCallback() {
+        llmExecutor.execute(() -> {
+            if (config.isOllamaNative() && LocalOllamaManager.isManagedLocalUrl(config.baseUrl)) {
+                try {
+                    LocalOllamaManager ollama = LocalOllamaManager.get(appContext);
+                    if (ollama.isBundled() && !ollama.isManagedProcessAlive()) {
+                        notifyState(true, "正在拉起内置 Ollama…", currentEmotion);
+                    }
+                    ollama.ensureRunning();
+                    ollama.noteActiveModel(config.model);
+                } catch (Exception e) {
+                    if (activeTurnGen.get() == turnGen) {
+                        if (ttsSession != null) ttsSession.cancel();
+                        synchronized (EllenConversationManager.this) {
+                            assistantEntry.emotion = "tsundere";
+                            assistantEntry.text = "内置 Ollama 启动失败：" + e.getMessage();
+                            assistantEntry.meta = "启动失败";
+                        }
+                        notifyMessages();
+                        notifyState(false, "Ollama 启动失败", "tsundere");
+                    }
+                    return;
+                }
+            }
+            EllenLlmClient.streamChat(config, requestMessages, call, new EllenLlmClient.StreamCallback() {
             @Override
             public void onDelta(String accumulatedRaw) {
                 if (activeTurnGen.get() != turnGen) return;
@@ -411,25 +434,70 @@ final class EllenConversationManager {
                 notifyMessages();
                 notifyState(false, message, "tsundere");
             }
-        }));
+        });
+        });
     }
 
     void listOllamaModelsAsync(String baseUrl, EllenLlmClient.ModelsCallback callback) {
-        llmExecutor.execute(() -> EllenLlmClient.listOllamaModels(baseUrl, new EllenLlmClient.ModelsCallback() {
-            @Override
-            public void onModels(List<EllenLlmClient.OllamaModel> models) {
-                mainHandler.post(() -> callback.onModels(models));
+        llmExecutor.execute(() -> {
+            if (LocalOllamaManager.isManagedLocalUrl(baseUrl)) {
+                try {
+                    LocalOllamaManager.get(appContext).ensureRunning();
+                } catch (Exception e) {
+                    mainHandler.post(() -> callback.onError("内置 Ollama 启动失败：" + e.getMessage()));
+                    return;
+                }
             }
+            EllenLlmClient.listOllamaModels(baseUrl, new EllenLlmClient.ModelsCallback() {
+                @Override
+                public void onModels(List<EllenLlmClient.OllamaModel> models) {
+                    mainHandler.post(() -> callback.onModels(models));
+                }
 
-            @Override
-            public void onError(String message) {
-                mainHandler.post(() -> callback.onError(message));
+                @Override
+                public void onError(String message) {
+                    mainHandler.post(() -> callback.onError(message));
+                }
+            });
+        });
+    }
+
+    void deleteOllamaModelAsync(String baseUrl, String modelName, EllenLlmClient.DeleteCallback callback) {
+        llmExecutor.execute(() -> {
+            if (LocalOllamaManager.isManagedLocalUrl(baseUrl)) {
+                try {
+                    LocalOllamaManager.get(appContext).ensureRunning();
+                } catch (Exception e) {
+                    mainHandler.post(() -> callback.onError("内置 Ollama 启动失败：" + e.getMessage()));
+                    return;
+                }
             }
-        }));
+            EllenLlmClient.deleteOllamaModel(baseUrl, modelName, new EllenLlmClient.DeleteCallback() {
+                @Override
+                public void onDeleted(String deletedName) {
+                    mainHandler.post(() -> callback.onDeleted(deletedName));
+                }
+
+                @Override
+                public void onError(String message) {
+                    mainHandler.post(() -> callback.onError(message));
+                }
+            });
+        });
     }
 
     void testConnectionAsync(EllenLlmConfig config, TestCallback callback) {
         llmExecutor.execute(() -> {
+            if (config.isOllamaNative() && LocalOllamaManager.isManagedLocalUrl(config.baseUrl)) {
+                try {
+                    LocalOllamaManager ollama = LocalOllamaManager.get(appContext);
+                    ollama.ensureRunning();
+                    ollama.noteActiveModel(config.model);
+                } catch (Exception e) {
+                    mainHandler.post(() -> callback.onError("内置 Ollama 启动失败：" + e.getMessage()));
+                    return;
+                }
+            }
             List<EllenLlmClient.Message> msgs = new ArrayList<>();
             msgs.add(new EllenLlmClient.Message("system", "你是艾莲·乔，只需回复一句简短问候，开头带 [calm]。"));
             msgs.add(new EllenLlmClient.Message("user", "测试一下连接，收到回一句就行。"));

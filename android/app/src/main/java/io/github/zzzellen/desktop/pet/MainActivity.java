@@ -161,6 +161,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        LocalOllamaManager.get(this).onMainActivityActive(true);
         PetOverlayService.observeStatus(overlayStatusChanged);
         EllenConversationManager.get(this).addListener(conversationListener);
     }
@@ -183,6 +184,9 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         recorder.stop();
         imageExecutor.shutdownNow();
+        if (!isChangingConfigurations()) {
+            LocalOllamaManager.get(this).onMainActivityActive(false);
+        }
         super.onDestroy();
     }
 

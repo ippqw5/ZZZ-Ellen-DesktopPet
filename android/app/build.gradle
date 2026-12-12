@@ -40,6 +40,12 @@ android {
         noCompress += 'wav'
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     sourceSets.main.assets.srcDir(rendererAssets)
     sourceSets.main.assets.srcDir(generatedKnowledgeRoot)
 }

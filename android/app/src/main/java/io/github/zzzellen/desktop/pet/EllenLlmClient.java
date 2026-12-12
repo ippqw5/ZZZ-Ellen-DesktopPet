@@ -91,7 +91,53 @@ final class EllenLlmClient {
         void onError(String message);
     }
 
+    interface DeleteCallback {
+        void onDeleted(String modelName);
+        void onError(String message);
+    }
+
     private EllenLlmClient() {}
+
+    static void deleteOllamaModel(String baseUrl, String modelName, DeleteCallback callback) {
+        HttpURLConnection conn = null;
+        try {
+            String origin = resolveOllamaOrigin(baseUrl);
+            if (origin.isEmpty() || modelName == null || modelName.trim().isEmpty()) {
+                callback.onError("模型名称无效");
+                return;
+            }
+            String target = modelName.trim();
+            URL url = new URL(origin + "/api/delete");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("DELETE");
+            conn.setConnectTimeout(6_000);
+            conn.setReadTimeout(15_000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+
+            JSONObject body = new JSONObject();
+            body.put("name", target);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                callback.onError(extractApiError(readStreamSafe(conn.getErrorStream()), code));
+                return;
+            }
+            callback.onDeleted(target);
+        } catch (Throwable t) {
+            Log.w(TAG, "Ollama /api/delete failed", t);
+            String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            callback.onError("删除模型失败：" + msg);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
 
     static void listOllamaModels(String baseUrl, ModelsCallback callback) {
         HttpURLConnection conn = null;
