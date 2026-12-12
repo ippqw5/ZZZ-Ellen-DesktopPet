@@ -36,6 +36,13 @@ std::optional<Version> parseVersion(std::string_view text)
     return version;
 }
 
+std::optional<Version> parseWindowsTag(std::string_view tag)
+{
+    constexpr std::string_view prefix = "windows-v";
+    if (!tag.starts_with(prefix)) return std::nullopt;
+    return parseVersion(tag.substr(prefix.size()));
+}
+
 Json fetchReleases(HINTERNET connection, int page)
 {
     const auto path = L"/repos/ippqw5/ZZZ-Ellen-DesktopPet/releases?per_page=" +
@@ -83,8 +90,7 @@ std::string latestWindowsRelease()
         for (const auto& release : releases) {
             if (release.at("draft").get<bool>() || release.at("prerelease").get<bool>()) continue;
             const auto tag = release.at("tag_name").get<std::string>();
-            if (!tag.starts_with('v')) continue;
-            const auto version = parseVersion(std::string_view(tag).substr(1));
+            const auto version = parseWindowsTag(tag);
             if (!version || (latest && *version <= *latest)) continue;
 
             const auto& assets = release.at("assets");
@@ -111,7 +117,7 @@ void DesktopPlayback::drawAbout()
                 const auto latest = windowsReleaseCheck.get();
                 if (latest.empty()) {
                     updateStatus = "暂无公开的 Windows 正式版。";
-                } else if (parseVersion(std::string_view(latest).substr(1)) > parseVersion(currentVersion)) {
+                } else if (parseWindowsTag(latest) > parseVersion(currentVersion)) {
                     windowsReleaseTag = latest;
                     updateStatus = "发现新版本 " + latest;
                 } else {
