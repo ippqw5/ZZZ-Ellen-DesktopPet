@@ -118,7 +118,7 @@
         android:paddingStart="16dp"
         android:paddingTop="14dp"
         android:paddingEnd="16dp"
-        android:paddingBottom="12dp">
+        android:paddingBottom="8dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -157,7 +157,7 @@
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginTop="12dp"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="4dp"
             android:background="#2E2439" />
 
         <LinearLayout
@@ -168,56 +168,84 @@
 
             <Switch
                 android:id="@+id/toggle_voice"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:minHeight="36dp"
-                android:switchPadding="10dp"
+                android:layout_marginEnd="16dp"
+                android:layout_weight="1"
+                android:minHeight="44dp"
+                android:switchPadding="6dp"
                 android:text="@string/voice_enabled"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
 
-            <View
+            <Switch
+                android:id="@+id/toggle_bubble"
                 android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
-
-            <TextView
-                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:text="@string/render_mode"
-                android:textColor="@color/text_muted"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/render_standard"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_chip_inactive"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/render_standard"
+                android:layout_weight="1"
+                android:minHeight="44dp"
+                android:switchPadding="6dp"
+                android:text="@string/bubble_enabled"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="13sp" />
+        </LinearLayout>
 
-            <TextView
-                android:id="@+id/render_enhanced"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_chip_active"
-                android:clickable="true"
-                android:focusable="true"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/render_enhanced"
-                android:textColor="@color/accent_coral_dark"
-                android:textSize="12sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Switch
+                android:id="@+id/toggle_action_dock"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:layout_weight="1"
+                android:minHeight="44dp"
+                android:switchPadding="6dp"
+                android:text="@string/action_dock_enabled"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/render_standard"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip_inactive"
+                    android:clickable="true"
+                    android:contentDescription="@string/render_standard_description"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="32dp"
+                    android:text="@string/render_standard"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/render_enhanced"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip_active"
+                    android:clickable="true"
+                    android:contentDescription="@string/render_enhanced_description"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:minHeight="32dp"
+                    android:text="@string/render_enhanced"
+                    android:textColor="@color/accent_coral_dark"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 

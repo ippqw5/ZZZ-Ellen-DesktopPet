@@ -33,6 +33,13 @@
             android:exported="false"
             android:parentActivityName=".MainActivity"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".OverlayMediaActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Ellen.Translucent" />
         <provider
             android:name=".EllenPhotoProvider"
             android:authorities="io.github.zzzellen.desktop.pet.photo"

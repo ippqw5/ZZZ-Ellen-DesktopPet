@@ -944,6 +944,10 @@ void DesktopPlayback::drawSettings()
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
+            if (ImGui::BeginTabItem("版本信息", nullptr, tabFlags(SettingsTab::about))) {
+                drawAbout();
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
 

@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private TextView llmBadge;
     private TextView togglePet;
     private Switch voiceToggle;
+    private Switch actionDockToggle;
     private TextView renderStandard;
     private TextView renderEnhanced;
     private TextView emotionBadge;
@@ -118,6 +119,7 @@ public final class MainActivity extends Activity {
         llmBadge = findViewById(R.id.llm_badge);
         togglePet = findViewById(R.id.toggle_pet);
         voiceToggle = findViewById(R.id.toggle_voice);
+        actionDockToggle = findViewById(R.id.toggle_action_dock);
         renderStandard = findViewById(R.id.render_standard);
         renderEnhanced = findViewById(R.id.render_enhanced);
         emotionBadge = findViewById(R.id.emotion_badge);
@@ -144,6 +146,15 @@ public final class MainActivity extends Activity {
         voiceToggle.setChecked(PetOverlayService.isVoiceEnabled(this));
         voiceToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
                 PetOverlayService.setVoiceEnabled(this, isChecked));
+
+        actionDockToggle.setChecked(PetOverlayService.isActionDockEnabled(this));
+        actionDockToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
+                PetOverlayService.setActionDockEnabled(this, isChecked));
+
+        Switch bubbleToggle = findViewById(R.id.toggle_bubble);
+        bubbleToggle.setChecked(PetOverlayService.isBubbleEnabled(this));
+        bubbleToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
+                PetOverlayService.setBubbleEnabled(this, isChecked));
 
         renderStandard.setOnClickListener(v -> selectRenderMode(false));
         renderEnhanced.setOnClickListener(v -> selectRenderMode(true));

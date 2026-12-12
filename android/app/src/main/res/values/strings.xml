@@ -5,9 +5,14 @@
     <string name="subtitle">Victoria Housekeeping · 3D Pet</string>
     <string name="instructions">Tap to interact · Long-press to talk · Drag to lift · Pinch to resize</string>
     <string name="voice_enabled">Event voices</string>
-    <string name="render_mode">Render</string>
+    <string name="action_dock_enabled">Quick buttons</string>
+    <string name="action_dock_input">Type a message</string>
+    <string name="overlay_input_failed">Couldn’t open the text box</string>
+    <string name="bubble_enabled">Show bubbles</string>
     <string name="render_standard">Standard</string>
     <string name="render_enhanced">Enhanced</string>
+    <string name="render_standard_description">Standard rendering</string>
+    <string name="render_enhanced_description">Enhanced rendering</string>
     <string name="permission_needed">Overlay permission is needed to show Ellen</string>
     <string name="pet_hidden">Overlay hidden</string>
     <string name="pet_visible">Overlay active</string>
@@ -30,6 +35,20 @@
     <string name="send">Send</string>
 
     <string name="settings_debug_title">Settings &amp; Debug</string>
+    <string name="about_entry">Version info</string>
+    <string name="about_version">Android version %1$s</string>
+    <string name="about_author">Author  b站 钱老黑呀</string>
+    <string name="about_github">GitHub repository %1$s</string>
+    <string name="about_star">Enjoying Ellen? Give the project a star on GitHub!</string>
+    <string name="about_check_updates">Check for updates</string>
+    <string name="about_releases">View releases</string>
+    <string name="about_new_release">View update</string>
+    <string name="about_checking">Checking for updates…</string>
+    <string name="about_update_available">Version %1$s is available.</string>
+    <string name="about_up_to_date">You’re up to date.</string>
+    <string name="about_no_release">No public stable Android release yet.</string>
+    <string name="about_check_failed">Couldn’t check for updates. Try again later.</string>
+    <string name="about_open_failed">No app is available to open this link.</string>
     <string name="tab_settings">Chat &amp; Voice</string>
     <string name="tab_debug">Debug Lab</string>
     <string name="llm_section_title">LLM Companion Brain</string>

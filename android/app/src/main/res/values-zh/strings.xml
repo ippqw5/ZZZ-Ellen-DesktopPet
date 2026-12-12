@@ -5,9 +5,14 @@
     <string name="subtitle">维多利亚家政 · 3D 桌宠</string>
     <string name="instructions">轻触互动 · 长按语音 · 单指拎起 · 双指缩放</string>
     <string name="voice_enabled">事件语音</string>
-    <string name="render_mode">渲染</string>
+    <string name="action_dock_enabled">快捷按钮</string>
+    <string name="action_dock_input">输入</string>
+    <string name="overlay_input_failed">无法打开输入框</string>
+    <string name="bubble_enabled">显示气泡</string>
     <string name="render_standard">普通</string>
     <string name="render_enhanced">增强</string>
+    <string name="render_standard_description">普通渲染</string>
+    <string name="render_enhanced_description">增强渲染</string>
     <string name="permission_needed">需要悬浮窗权限才能显示艾莲</string>
     <string name="pet_hidden">悬浮窗已隐藏</string>
     <string name="pet_visible">悬浮窗运行中</string>
@@ -30,6 +35,20 @@
     <string name="send">发送</string>
 
     <string name="settings_debug_title">设置与调试</string>
+    <string name="about_entry">版本信息</string>
+    <string name="about_version">Android 版本 %1$s</string>
+    <string name="about_author">作者  b站 钱老黑呀</string>
+    <string name="about_github">GitHub 仓库 %1$s</string>
+    <string name="about_star">喜欢的话，请在 GitHub 给我点个 Star！</string>
+    <string name="about_check_updates">检查更新</string>
+    <string name="about_releases">查看发布记录</string>
+    <string name="about_new_release">查看新版</string>
+    <string name="about_checking">正在检查更新…</string>
+    <string name="about_update_available">发现新版本 %1$s</string>
+    <string name="about_up_to_date">当前已是最新版本。</string>
+    <string name="about_no_release">暂无公开的 Android 正式版。</string>
+    <string name="about_check_failed">无法检查更新，请稍后重试。</string>
+    <string name="about_open_failed">没有可以打开此链接的应用。</string>
     <string name="tab_settings">对话与语音设置</string>
     <string name="tab_debug">调试台</string>
     <string name="llm_section_title">LLM 对话大脑</string>

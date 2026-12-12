@@ -125,7 +125,7 @@ Windows 构建在程序旁的 `agent-python/` 内提供 Agent 桥接运行时。
 flowchart LR
     subgraph Desktop["Ellen 3D 原生桌面端 (C++20 / Win32)"]
         Render["Slang + D3D12 渲染器\n(4xMSAA GBuffer / 自阴影 / 描边)"]
-        DComp["DirectComposition 透明合成\n统一悬浮胶囊 & 4 页设置面板"]
+        DComp["DirectComposition 透明合成\n统一悬浮胶囊与设置面板"]
         VoiceLoop["VoiceLoop 语音循环\n(自适应 VAD / 短口令直通 / XAudio2)"]
         LocalHTTP["LocalServer\n(127.0.0.1 HTTP / 共享记忆)"]
         Render --- DComp
@@ -241,6 +241,7 @@ cmake --install build --config Release --prefix out/runtime
 - **帧率与显示**：在「设置」中可配置 15–240 FPS 帧率上限（默认 30 FPS）以及右上角实时 FPS 开关。
 - **系统托盘与鼠标穿透**：支持置顶和「鼠标穿透（锁定操作）」（可在托盘右键切换，也可在设置中绑定全局穿透快捷键；穿透锁定状态下仍可通过语音热键与艾莲交互）。
 - **配置目录**：原生设置采用便携模式，默认保存在可执行文件同级的 `config/ellen` 目录（可通过 `--data-dir <目录>` 覆盖；首次启动时若检测到旧版 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen` 会自动迁移）。
+- **版本与更新**：打开「设置 → 版本信息」可查看当前版本、作者和 GitHub 仓库。点击「检查更新」查询 Windows 正式版，发现新版后可打开对应的发布页。
 
 ## 事件语音
 
@@ -255,7 +256,7 @@ cmake --install build --config Release --prefix out/runtime
 - 点击 **麦克风**（或按全局语音快捷键 / 点击声波球）随时开启或暂停收音；点击 **扬声器** 开关语音朗读；点击 **输入栏** 展开/收起底部单行输入框（支持手打与语音转写修改后发送）。
 - 点击各家专属品牌图标（**Codex / DSH / Antigravity / 自定义 ACP**）直接热切换 Agent 后端；点击 **历史会话** 浏览所有后端的历史记录（右端标注所属后端），点选即自动同步对应后端并无缝续聊；点击 **齿轮** 直达设置面板（可在「设置 → Agent」中关闭「启用 Agent 交互」进入纯 3D 桌宠模式）。
 
-设置窗口整合为 **常规与窗口 / 事件语音 / Agent / 性能监控** 四个标签页，其中 **Agent** 下包含 **会话与配置 / 后端配置 / 长期记忆** 三个子页：可在「会话与配置」中热调语音转写模型（`small` / `medium` / `large-v3-turbo` / `large-v3`）、CUDA/CPU 设备、Beam 精度与热词，并重命名历史会话；在「性能监控」中实时查看 3D 帧率曲线、显存/内存占用，并一键预热或释放 STT/TTS 显存；在「后端配置」中自动检测本机已安装的 Codex / DSH / Antigravity 并一键添加、动态拉取可用模型与思考强度、调整各家原生权限模式，修改均持久化写入 `chat/agents.json` 并即时热生效。外部 Codex 会话状态同步见 [`tools/hooks/codex_status_hook.py`](tools/hooks/codex_status_hook.py) 与 [`tools/hooks/codex_hooks.example.json`](tools/hooks/codex_hooks.example.json)。
+设置窗口包含 **常规与窗口 / 事件语音 / Agent / 性能监控 / 版本信息** 五个标签页，其中 **Agent** 下包含 **会话与配置 / 后端配置 / 长期记忆** 三个子页：可在「会话与配置」中热调语音转写模型（`small` / `medium` / `large-v3-turbo` / `large-v3`）、CUDA/CPU 设备、Beam 精度与热词，并重命名历史会话；在「性能监控」中实时查看 3D 帧率曲线、显存/内存占用，并一键预热或释放 STT/TTS 显存；在「后端配置」中自动检测本机已安装的 Codex / DSH / Antigravity 并一键添加、动态拉取可用模型与思考强度、调整各家原生权限模式，修改均持久化写入 `chat/agents.json` 并即时热生效。外部 Codex 会话状态同步见 [`tools/hooks/codex_status_hook.py`](tools/hooks/codex_status_hook.py) 与 [`tools/hooks/codex_hooks.example.json`](tools/hooks/codex_hooks.example.json)。
 
 Ellen 进程内启动仅监听 `127.0.0.1` 随机端口的本地服务（令牌写入便携配置目录与 `%LOCALAPPDATA%\ZZZ-Ellen-DesktopPet\ellen\runtime.json`），并通过 [`tools/ellen_mcp.py`](tools/ellen_mcp.py) 向支持的 Agent 暴露 `ellen_set_pose`、`ellen_set_outfit`、`ellen_speak`、`ellen_memory_save`、`ellen_memory_forget`、`ellen_capture_screen` 六个 MCP 工具（截屏权限可在「设置 → Agent」中随时开关）。
 

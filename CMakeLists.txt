@@ -28,6 +28,7 @@ add_executable(zzz-ellen-desktop-pet
     src/desktop_window.cpp
     src/desktop_playback.cpp
     src/desktop_settings_ui.cpp
+    src/desktop_about.cpp
     src/desktop_smoke.cpp
     src/desktop_layer.cpp
     src/profile.cpp
@@ -42,11 +43,12 @@ add_executable(zzz-ellen-desktop-pet
 target_compile_features(zzz-ellen-desktop-pet PRIVATE cxx_std_20)
 set_target_properties(zzz-ellen-desktop-pet PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_options(zzz-ellen-desktop-pet PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/ENTRY:wmainCRTStartup>)
-target_compile_definitions(zzz-ellen-desktop-pet PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_compile_definitions(zzz-ellen-desktop-pet PRIVATE
+    NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE ELLEN_DESKTOP_VERSION="${PROJECT_VERSION}")
 target_compile_options(zzz-ellen-desktop-pet PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 target_include_directories(zzz-ellen-desktop-pet SYSTEM PRIVATE "${ellen_tinygltf_SOURCE_DIR}")
 target_link_libraries(zzz-ellen-desktop-pet PRIVATE
-    slang-rhi slang::slang ellen_imgui d3d11 d3d12 dxgi dcomp user32 gdi32 gdiplus dwmapi shell32 comdlg32 ole32 uuid xaudio2 crypt32 ws2_32)
+    slang-rhi slang::slang ellen_imgui d3d11 d3d12 dxgi dcomp user32 gdi32 gdiplus dwmapi shell32 comdlg32 ole32 uuid xaudio2 crypt32 ws2_32 winhttp)
 add_custom_command(TARGET zzz-ellen-desktop-pet POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ELLEN_SLANG_RUNTIME}" "$<TARGET_FILE_DIR:zzz-ellen-desktop-pet>"
     COMMAND_EXPAND_LISTS VERBATIM

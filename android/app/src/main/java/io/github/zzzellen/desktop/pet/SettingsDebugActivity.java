@@ -106,6 +106,7 @@ public final class SettingsDebugActivity extends Activity {
         }
 
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
+        findViewById(R.id.btn_about).setOnClickListener(v -> AboutDialog.show(this));
 
         tabBtnSettings = findViewById(R.id.tab_btn_settings);
         tabBtnDebug = findViewById(R.id.tab_btn_debug);

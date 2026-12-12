@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <future>
 #include <optional>
 #include <string>
 #include <vector>
@@ -168,10 +169,13 @@ struct DesktopPlayback {
     bool voiceOnlySelected = false;
     std::string voiceStatus;
     enum class Shortcut { none, menu, voice, clickThrough };
-    enum class SettingsTab { general, voice, agent, profile };
+    enum class SettingsTab { general, voice, agent, profile, about };
     Shortcut shortcutCapture = Shortcut::none;
     std::optional<SettingsTab> pendingSettingsTab;
     bool agentTabPrepared = false;
+    std::future<std::string> windowsReleaseCheck;
+    std::string windowsReleaseTag;
+    std::string updateStatus;
     FrameTimer frameTimer;
     GpuFrameReady frameReady;
     std::optional<PendingFrame> pendingFrame;
@@ -247,6 +251,7 @@ struct DesktopPlayback {
     void sizeBackdrop(WindowSize size);
     void changeFrame();
     void showSettings(std::optional<SettingsTab> initialTab = std::nullopt);
+    void drawAbout();
     void closeSettings();
     void drawSettings();
     bool hasSettingsDiff() const;

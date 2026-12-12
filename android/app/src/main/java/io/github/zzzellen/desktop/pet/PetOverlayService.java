@@ -1,6 +1,7 @@
 package io.github.zzzellen.desktop.pet;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
@@ -27,6 +28,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
@@ -35,9 +37,14 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.List;
@@ -53,12 +60,16 @@ public final class PetOverlayService extends Service {
     static final String PREFS_NAME = "overlay";
     static final String VOICE_ENABLED = "voice_enabled";
     static final String ENHANCED_RENDERING = "enhanced_rendering";
+    static final String ACTION_DOCK_ENABLED = "action_dock_enabled";
+    private static final String BUBBLE_ENABLED = "bubble_enabled";
     private static final float BASE_HEIGHT_DP = 240f;
     private static final float ASPECT = 0.6f;
     private static final float MIN_SCALE = 0.55f;
     private static final float MAX_SCALE = 2.0f;
     private static final float MAX_HEIGHT_FRACTION = 0.85f;
     private static final float MAX_WIDTH_FRACTION = 0.95f;
+    private static final int DOCK_BUTTON_DP = 30;
+    private static final int DOCK_GAP_DP = 6;
     private static final long LONG_PRESS_VOICE_MS = 450L;
     private static final long BUBBLE_AUTO_HIDE_MS = 4800L;
     private static final String TAG = "EllenOverlay";
@@ -80,6 +91,9 @@ public final class PetOverlayService extends Service {
     private PetWebView pet;
     private TextView bubbleView;
     private WindowManager.LayoutParams bubbleParams;
+    private LinearLayout actionDock;
+    private WindowManager.LayoutParams dockParams;
+    private AlertDialog inputDialog;
     private PetVoicePlayer voice;
     private boolean dragVoiceTriggered;
     private boolean longPressTriggered;
@@ -132,8 +146,10 @@ public final class PetOverlayService extends Service {
             if (pet == null) {
                 return;
             }
-            if (busy && statusText != null && statusText.contains("思考")) {
-                showFloatingBubble("艾莲思考中…", false);
+            if (busy && statusText != null
+                    && (statusText.contains("思考") || statusText.contains("看图")
+                            || statusText.contains("看屏") || statusText.contains("截屏"))) {
+                showFloatingBubble(statusText, false);
             } else if (!busy && bubbleView != null && bubbleView.getVisibility() == View.VISIBLE) {
                 scheduleBubbleHide(BUBBLE_AUTO_HIDE_MS);
             }
@@ -154,6 +170,9 @@ public final class PetOverlayService extends Service {
                 pet.setPetPaused(paused);
                 if (paused && voice != null) {
                     voice.stop();
+                }
+                if (paused && inputDialog != null) {
+                    inputDialog.dismiss();
                 }
             }
         }
@@ -178,6 +197,43 @@ public final class PetOverlayService extends Service {
     static boolean isEnhancedRendering(Context context) {
         return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(ENHANCED_RENDERING, true);
+    }
+
+    static boolean isActionDockEnabled(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(ACTION_DOCK_ENABLED, true);
+    }
+
+    static boolean isBubbleEnabled(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(BUBBLE_ENABLED, true);
+    }
+
+    static void setBubbleEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(BUBBLE_ENABLED, enabled)
+                .apply();
+        PetOverlayService instance = activeInstance;
+        if (!enabled && instance != null) {
+            instance.hideFloatingBubble();
+        }
+    }
+
+    static void setActionDockEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(ACTION_DOCK_ENABLED, enabled)
+                .apply();
+        PetOverlayService instance = activeInstance;
+        if (instance != null) {
+            instance.mainHandler.post(() -> {
+                instance.setActionDockVisible(enabled);
+                if (enabled) {
+                    instance.positionActionDock();
+                }
+            });
+        }
     }
 
     static void setEnhancedRendering(Context context, boolean enhanced) {
@@ -225,6 +281,22 @@ public final class PetOverlayService extends Service {
             return;
         }
         instance.mainHandler.post(instance::hideFloatingBubble);
+    }
+
+    static void setActionDockVisibleNow(boolean visible) {
+        PetOverlayService instance = activeInstance;
+        if (instance == null) {
+            return;
+        }
+        instance.mainHandler.post(() -> instance.setActionDockVisible(visible));
+    }
+
+    static void showFloatingBubbleText(String text, boolean autoHide) {
+        PetOverlayService instance = activeInstance;
+        if (instance == null) {
+            return;
+        }
+        instance.mainHandler.post(() -> instance.showFloatingBubble(text, autoHide));
     }
 
     static void startDynamicLipSync(int[] frames) {
@@ -365,6 +437,8 @@ public final class PetOverlayService extends Service {
                 if (pet != null) {
                     resizeOverlay();
                     windows.updateViewLayout(pet, params);
+                    positionFloatingBubble();
+                    positionActionDock();
                 }
             });
         }
@@ -522,8 +596,208 @@ public final class PetOverlayService extends Service {
         resizeOverlay();
         windows.addView(pet, params);
         createFloatingBubble(windowContext, overlayType);
+        createActionDock(windowContext, overlayType);
         EllenConversationManager.get(this).addListener(overlayChatListener);
         pet.loadPet();
+    }
+
+    private void createActionDock(Context windowContext, int overlayType) {
+        LinearLayout dock = new LinearLayout(windowContext);
+        dock.setOrientation(LinearLayout.VERTICAL);
+        dock.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        addDockButton(dock, R.drawable.ic_screenshot, "截屏", this::triggerOverlayScreenshot);
+        addDockButton(dock, R.drawable.ic_camera, "拍照", this::triggerOverlayPhotoPicker);
+        addDockButton(dock, R.drawable.ic_keyboard, getString(R.string.action_dock_input),
+                () -> showOverlayInput(windowContext, overlayType));
+
+        dock.setVisibility(isActionDockEnabled(this) ? View.VISIBLE : View.GONE);
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.setFitInsetsTypes(safeInsetTypes());
+            lp.setFitInsetsIgnoringVisibility(true);
+        }
+        actionDock = dock;
+        dockParams = lp;
+        positionActionDock();
+        windows.addView(actionDock, dockParams);
+    }
+
+    private void addDockButton(LinearLayout dock, int iconRes, String contentDesc, Runnable action) {
+        Context ctx = dock.getContext();
+        int size = Math.round(DOCK_BUTTON_DP * density);
+        LinearLayout btn = new LinearLayout(ctx);
+        btn.setOrientation(LinearLayout.VERTICAL);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackgroundResource(R.drawable.bg_overlay_action);
+        btn.setClickable(true);
+        btn.setFocusable(false);
+        btn.setContentDescription(contentDesc);
+        btn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            action.run();
+        });
+
+        ImageView icon = new ImageView(ctx);
+        int iconSize = Math.round(15 * density);
+        icon.setImageResource(iconRes);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
+        btn.addView(icon);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        if (dock.getChildCount() > 0) {
+            lp.topMargin = Math.round(DOCK_GAP_DP * density);
+        }
+        dock.addView(btn, lp);
+    }
+
+    private void positionActionDock() {
+        if (actionDock == null || dockParams == null || params == null || windows == null) {
+            return;
+        }
+        Point space = usableArea();
+        int dockW = Math.round(DOCK_BUTTON_DP * density);
+        int buttonCount = actionDock.getChildCount();
+        int dockH = buttonCount * dockW + (buttonCount - 1) * Math.round(DOCK_GAP_DP * density);
+        int margin = Math.round(6 * density);
+        int preferredX = params.x + params.width - Math.round(6 * density);
+        int dx = Math.max(margin, Math.min(Math.max(margin, space.x - dockW - margin), preferredX));
+        int dy = params.y + (params.height - dockH) / 2;
+        dy = Math.max(margin, Math.min(Math.max(margin, space.y - dockH - margin), dy));
+        dockParams.x = dx;
+        dockParams.y = dy;
+        if (actionDock.isAttachedToWindow()) {
+            try {
+                windows.updateViewLayout(actionDock, dockParams);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    private void setActionDockVisible(boolean visible) {
+        if (actionDock != null) {
+            boolean show = visible && isActionDockEnabled(this);
+            actionDock.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void showOverlayInput(Context windowContext, int overlayType) {
+        if (inputDialog != null || !canShowPet()) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(
+                windowContext, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        EditText input = new EditText(builder.getContext());
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        input.setHint(R.string.chat_input_hint);
+
+        int padding = Math.round(24 * density);
+        AlertDialog dialog = builder
+                .setTitle(R.string.chat_title)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.send, null)
+                .create();
+        dialog.setView(input, padding, 0, padding, 0);
+        dialog.setOnDismissListener(d -> inputDialog = null);
+
+        Runnable send = () -> {
+            String text = input.getText().toString().trim();
+            if (text.isEmpty()) {
+                return;
+            }
+            dialog.dismiss();
+            EllenConversationManager.get(this).sendUserMessage(text, "悬浮文字", true);
+        };
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                send.run();
+                return true;
+            }
+            return false;
+        });
+
+        Window window = dialog.getWindow();
+        window.setType(overlayType);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        input.requestFocus();
+        try {
+            dialog.show();
+        } catch (WindowManager.BadTokenException e) {
+            Log.w(TAG, "Cannot open overlay text input", e);
+            showFloatingBubble(getString(R.string.overlay_input_failed), true);
+            return;
+        }
+        inputDialog = dialog;
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> send.run());
+    }
+
+    private void triggerOverlayScreenshot() {
+        if (!EllenScreenService.isSupported()) {
+            showFloatingBubble("当前系统低于 Android 11，不支持无障碍截屏", true);
+            return;
+        }
+        if (!EllenLlmConfig.isScreenCaptureAllowed(this)) {
+            showFloatingBubble("看屏幕开关未开启，正在打开设置…", true);
+            openSettingsFromOverlay();
+            return;
+        }
+        if (!EllenScreenService.isConnected()) {
+            showFloatingBubble("请先开启「艾莲·乔（看屏幕截屏）」无障碍服务", true);
+            openSettingsFromOverlay();
+            return;
+        }
+        EllenConversationManager.get(this).cancelActiveSilently();
+        if (voice != null) {
+            voice.stop();
+        }
+        hideFloatingBubble();
+        setActionDockVisible(false);
+        mainHandler.postDelayed(() -> EllenScreenService.captureScreenAsync(new EllenScreenService.CaptureCallback() {
+            @Override
+            public void onCaptured(EllenImageUtils.CompressedImage image) {
+                setActionDockVisible(true);
+                showFloatingBubble("艾莲看屏幕中…", false);
+                EllenConversationManager.get(PetOverlayService.this).sendScreenImage(
+                        "帮我看看当前屏幕内容。", "悬浮截屏", true, image);
+            }
+
+            @Override
+            public void onError(String message) {
+                setActionDockVisible(true);
+                showFloatingBubble("截屏失败：" + message, true);
+            }
+        }), 120L);
+    }
+
+    private void triggerOverlayPhotoPicker() {
+        Intent intent = new Intent(this, OverlayMediaActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        try {
+            startActivity(intent);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot open overlay media picker", e);
+            showFloatingBubble("无法打开拍照/相册入口", true);
+        }
+    }
+
+    private void openSettingsFromOverlay() {
+        Intent intent = new Intent(this, SettingsDebugActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        try {
+            startActivity(intent);
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private void createFloatingBubble(Context windowContext, int overlayType) {
@@ -582,7 +856,7 @@ public final class PetOverlayService extends Service {
     }
 
     private void showFloatingBubble(String text, boolean autoHide) {
-        if (bubbleView == null || text == null || text.trim().isEmpty()) {
+        if (bubbleView == null || !isBubbleEnabled(this) || text == null || text.trim().isEmpty()) {
             return;
         }
         mainHandler.removeCallbacks(hideBubbleRunnable);
@@ -616,7 +890,7 @@ public final class PetOverlayService extends Service {
         scale = (float) params.height / baseHeight;
         maxX = Math.max(0, space.x - params.width);
         maxY = Math.max(0, space.y - params.height);
-        params.x = Math.round(maxX * preferences.getFloat(POSITION_X, .95f));
+        params.x = Math.round(maxX * preferences.getFloat(POSITION_X, .82f));
         params.y = Math.round(maxY * preferences.getFloat(POSITION_Y, .9f));
     }
 
@@ -725,6 +999,7 @@ public final class PetOverlayService extends Service {
             scale = (float) newHeight / Math.max(1, baseHeight);
             windows.updateViewLayout(pet, params);
             positionFloatingBubble();
+            positionActionDock();
         }
     }
 
@@ -778,6 +1053,7 @@ public final class PetOverlayService extends Service {
                         params.y = Math.max(0, Math.min(maxY, originWindowY + dy));
                         windows.updateViewLayout(pet, params);
                         positionFloatingBubble();
+                        positionActionDock();
                     }
                 }
             }
@@ -884,6 +1160,19 @@ public final class PetOverlayService extends Service {
     }
 
     private void closeOverlay() {
+        if (inputDialog != null) {
+            inputDialog.dismiss();
+            inputDialog = null;
+        }
+        LinearLayout oldDock = actionDock;
+        actionDock = null;
+        dockParams = null;
+        if (oldDock != null && oldDock.getParent() != null && windows != null) {
+            try {
+                windows.removeViewImmediate(oldDock);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
         TextView oldBubble = bubbleView;
         bubbleView = null;
         bubbleParams = null;

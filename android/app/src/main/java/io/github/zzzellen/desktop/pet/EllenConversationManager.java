@@ -197,6 +197,20 @@ final class EllenConversationManager {
         sendUserMessage(rawInput, userMeta, allowSpeak, null);
     }
 
+    void sendScreenImage(
+            String rawInput,
+            String userMeta,
+            boolean allowSpeak,
+            EllenImageUtils.CompressedImage screenshot) {
+        if (screenshot == null) {
+            return;
+        }
+        String text = (rawInput == null || rawInput.trim().isEmpty())
+                ? "帮我看看当前屏幕内容。"
+                : rawInput.trim();
+        dispatchUserMessage(text, userMeta, allowSpeak, screenshot, true);
+    }
+
     void sendUserMessage(
             String rawInput,
             String userMeta,
@@ -249,14 +263,17 @@ final class EllenConversationManager {
 
             long capGen = activeTurnGen.incrementAndGet();
             PetOverlayService.hideFloatingBubbleNow();
+            PetOverlayService.setActionDockVisibleNow(false);
             notifyState(true, "艾莲正在截屏看画面…", currentEmotion);
             mainHandler.postDelayed(() -> {
                 if (activeTurnGen.get() != capGen) {
+                    PetOverlayService.setActionDockVisibleNow(true);
                     return;
                 }
                 EllenScreenService.captureScreenAsync(new EllenScreenService.CaptureCallback() {
                     @Override
                     public void onCaptured(EllenImageUtils.CompressedImage shot) {
+                        PetOverlayService.setActionDockVisibleNow(true);
                         if (activeTurnGen.get() != capGen) {
                             return;
                         }
@@ -266,6 +283,7 @@ final class EllenConversationManager {
 
                     @Override
                     public void onError(String message) {
+                        PetOverlayService.setActionDockVisibleNow(true);
                         if (activeTurnGen.get() != capGen) {
                             return;
                         }
