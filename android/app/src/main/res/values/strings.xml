@@ -3,7 +3,7 @@
     <string name="app_name">Ellen Joe</string>
     <string name="title">Ellen Joe</string>
     <string name="subtitle">Victoria Housekeeping · 3D Pet</string>
-    <string name="instructions">Tap to interact · Long-press to talk · Drag to lift · Pinch to resize</string>
+    <string name="instructions">Tap to interact · Hold to talk\nDrag to lift · Pinch to resize\nSlide two fingers to orbit, tap both to reset. Try using one hand.</string>
     <string name="voice_enabled">Event voices</string>
     <string name="action_dock_enabled">Quick buttons</string>
     <string name="action_dock_input">Type a message</string>

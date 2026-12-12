@@ -1,6 +1,8 @@
 import {
   AnimationMixer,
   Box3,
+  Euler,
+  Quaternion,
   DirectionalLight,
   HemisphereLight,
   OrthographicCamera,
@@ -334,9 +336,65 @@ function fitStandingRig(rig) {
   mixer.update(0);
 }
 
+// Match Scene::animateSeatTransition. Keep the sampled pose separate from the
+// additive rotations because Three.js skips unchanged tracks on a paused action.
+function createSeatIdle(model) {
+  const bones = new Map();
+  model.traverse((node) => {
+    if (node.isBone) bones.set(node.userData.name, node);
+  });
+  const joints = [];
+  function joint(name) {
+    const bone = bones.get(name);
+    const entry = { bone, base: bone.quaternion.clone() };
+    joints.push(entry);
+    return entry;
+  }
+  const knee = joint('ひざ.L');
+  const ankle = joint('足首.L');
+  const elbow = joint('ひじ.L');
+  const wrist = joint('手首.L');
+  const chest = joint('上半身');
+  const upperChest = joint('上半身2');
+  const head = joint('頭');
+  const angles = new Euler();
+  const delta = new Quaternion();
+
+  function rotate({ bone, base }, scale, x, y = 0, z = 0) {
+    angles.set(x * scale, y * scale, z * scale, 'YXZ');
+    bone.quaternion.multiplyQuaternions(base, delta.setFromEuler(angles));
+  }
+
+  return {
+    restore() {
+      for (const { bone, base } of joints) bone.quaternion.copy(base);
+    },
+    capture() {
+      for (const { bone, base } of joints) base.copy(bone.quaternion);
+    },
+    update(t, remaining) {
+      const scale = smoothstep(1 - remaining / 0.45) * Math.PI / 180;
+      if (!scale) return;
+      const cycle = t % 9;
+      const burst = smoothstep(cycle / 0.65) * (1 - smoothstep((cycle - 3.6) / 0.85));
+      const swing = Math.sin(t * 2.2) * 0.45 + Math.sin(t * 5.6) * burst;
+      const lag = Math.sin(t * 2.2 - 0.45) * 0.45 + Math.sin(t * 5.6 - 0.35) * burst;
+      rotate(knee, scale, 2.2 * swing);
+      rotate(ankle, scale, 5.2 * lag, 0, 0.9 * swing);
+      rotate(elbow, scale, 1.8 * Math.sin(t * 0.88 + 0.7), 0, 3.4 * Math.sin(t * 1.35));
+      rotate(wrist, scale, 10.5 * Math.sin(t * 1.65 - 0.35), 0, 4.2 * Math.sin(t * 1.05 + 0.4));
+      rotate(chest, scale, 0.55 * Math.sin(t * 1.55));
+      rotate(upperChest, scale, 0.50 * Math.sin(t * 1.55 - 0.25));
+      rotate(head, scale, 0.9 * Math.sin(t * 0.73), 0.7 * Math.sin(t * 0.57), 1.6 * Math.sin(t * 0.41));
+    },
+  };
+}
+
 function sampleSeat(rig, time) {
+  rig.idle.restore();
   rig.action.time = time;
   rig.mixer.update(0);
+  rig.idle.capture();
   // The classroom exporter stores cloth shape-key weights in a helper node's translation.
   const { x, y } = rig.clothWeights.position;
   for (const { influences, fitX, fitY } of rig.morphs) {
@@ -355,6 +413,7 @@ function configureSeat(asset) {
   rig.action = rig.mixer.clipAction(clip).play();
   rig.action.paused = true;
   rig.duration = clip.duration;
+  rig.idle = createSeatIdle(rig.model);
   rig.clothWeights = rig.model.getObjectByName('Ellen_Morph_Weights');
   rig.lollipop = ['White_lollipop_stick', 'Cherry_lollipop'].map((name) => rig.model.getObjectByName(name));
 
@@ -398,7 +457,10 @@ function advancePose(delta, resetSprings) {
     const { duration } = outfit.seat;
     const time = requestedSeat ? Math.min(duration, seatTime + delta) : Math.max(0, seatTime - delta);
     if (time !== seatTime) setSeatTime(time);
-    if (seatTime > 0) return;
+    if (seatTime > 0) {
+      outfit.seat.idle.update(idleTime, duration - seatTime);
+      return;
+    }
   }
 
   const { model } = outfit.standing;

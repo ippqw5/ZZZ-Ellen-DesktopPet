@@ -3,7 +3,7 @@
     <string name="app_name">艾莲·乔</string>
     <string name="title">艾莲·乔</string>
     <string name="subtitle">维多利亚家政 · 3D 桌宠</string>
-    <string name="instructions">轻触互动 · 长按语音\n单指拎起 · 双指缩放\n双指滑动转视角 · 轻点回正</string>
+    <string name="instructions">轻触互动 · 长按语音\n单指拎起 · 双指缩放\n双指滑动转视角 · 轻点回正\n建议用同一只手滑动</string>
     <string name="voice_enabled">事件语音</string>
     <string name="action_dock_enabled">快捷按钮</string>
     <string name="action_dock_input">输入</string>
