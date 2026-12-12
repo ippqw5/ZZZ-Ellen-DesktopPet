@@ -17,15 +17,19 @@ import java.util.regex.Pattern;
  */
 final class EllenReplyParser {
     private static final Pattern MEMORY_TAG = Pattern.compile(
-            "\\[\\s*(?:mem|memory|记忆)\\s*[:：]\\s*([^\\]\\r\\n]+)\\]", Pattern.CASE_INSENSITIVE);
+            "[\\[【]\\s*(?:mem|memory|记忆|记住)\\s*[:：]\\s*([^\\]】\\r\\n]+)[\\]】]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FORGET_TAG = Pattern.compile(
+            "[\\[【]\\s*(?:forget|delmem|del_mem|忘记|忘掉|删除记忆)\\s*[:：]\\s*([^\\]】\\r\\n]+)[\\]】]", Pattern.CASE_INSENSITIVE);
     private static final Pattern ACTION_TAG = Pattern.compile(
-            "\\[\\s*(?:act|action|动作)\\s*[:：]\\s*([^\\]\\r\\n]+)\\]", Pattern.CASE_INSENSITIVE);
+            "[\\[【]\\s*(?:act|action|动作)\\s*[:：]\\s*([^\\]】\\r\\n]+)[\\]】]", Pattern.CASE_INSENSITIVE);
 
     private static final Map<String, String> EMOTION_ALIASES = new HashMap<>();
     private static final Pattern EMOTION_TAG;
 
     private static final Pattern MEMORY_STANDALONE;
     private static final Pattern MEMORY_INLINE;
+    private static final Pattern FORGET_STANDALONE;
+    private static final Pattern FORGET_INLINE;
     private static final Pattern ACTION_STANDALONE;
     private static final Pattern ACTION_INLINE;
     private static final Pattern EMOTION_STANDALONE;
@@ -70,6 +74,8 @@ final class EllenReplyParser {
 
         MEMORY_STANDALONE = standalonePattern(MEMORY_TAG);
         MEMORY_INLINE = inlinePattern(MEMORY_TAG);
+        FORGET_STANDALONE = standalonePattern(FORGET_TAG);
+        FORGET_INLINE = inlinePattern(FORGET_TAG);
         ACTION_STANDALONE = standalonePattern(ACTION_TAG);
         ACTION_INLINE = inlinePattern(ACTION_TAG);
         EMOTION_STANDALONE = standalonePattern(EMOTION_TAG);
@@ -166,10 +172,11 @@ final class EllenReplyParser {
             visible = visible.substring(0, citeIdx);
         }
         visible = stripTags(visible, MEMORY_STANDALONE, MEMORY_INLINE);
+        visible = stripTags(visible, FORGET_STANDALONE, FORGET_INLINE);
         visible = stripTags(visible, ACTION_STANDALONE, ACTION_INLINE);
         if (!finished) {
-            int lastOpen = visible.lastIndexOf('[');
-            int lastClose = visible.lastIndexOf(']');
+            int lastOpen = Math.max(visible.lastIndexOf('['), visible.lastIndexOf('【'));
+            int lastClose = Math.max(visible.lastIndexOf(']'), visible.lastIndexOf('】'));
             if (lastOpen > lastClose
                     && visible.indexOf('\n', lastOpen) < 0
                     && visible.indexOf('\r', lastOpen) < 0) {
@@ -251,6 +258,52 @@ final class EllenReplyParser {
             }
         }
         return found;
+    }
+
+    static List<String> parseInlineForgets(String raw) {
+        List<String> found = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return found;
+        }
+        Matcher m = FORGET_TAG.matcher(raw);
+        while (m.find()) {
+            String key = m.group(1).trim();
+            if (!key.isEmpty()) {
+                found.add(key);
+            }
+        }
+        return found;
+    }
+
+    static boolean hasMemoryWriteIntent(String raw) {
+        if (raw == null) return false;
+        String low = raw.trim().toLowerCase(Locale.ROOT);
+        if (low.isEmpty()) return false;
+        if (hasMemoryForgetIntent(low)) return false;
+        String[] triggers = {
+                "记住", "帮我记", "记一下", "记下来", "记着", "别忘了", "不要忘了", "别忘记",
+                "以后叫我", "叫我", "我叫", "我的名字", "我喜欢", "我爱喝", "我爱吃",
+                "我讨厌", "我不喜欢", "我不吃", "我不喝", "我过敏", "我习惯", "我每天",
+                "我住在", "我生日", "我的生日", "我的工作", "我在做",
+                "remember", "don't forget", "my name is", "call me",
+        };
+        for (String t : triggers) {
+            if (low.contains(t)) return true;
+        }
+        return false;
+    }
+
+    static boolean hasMemoryForgetIntent(String raw) {
+        if (raw == null) return false;
+        String low = raw.trim().toLowerCase(Locale.ROOT);
+        if (low.isEmpty()) return false;
+        String[] triggers = {
+                "忘掉", "忘记", "删掉记忆", "删除记忆", "忘了吧", "别再记", "不要再记", "forget",
+        };
+        for (String t : triggers) {
+            if (low.contains(t)) return true;
+        }
+        return false;
     }
 
     static String cleanForSpeech(String text) {

@@ -37,8 +37,8 @@
     <string name="llm_enable_switch">启用智能对话（LLM）</string>
     <string name="llm_auto_speak_switch">自动语音播报回复</string>
     <string name="llm_base_url_hint">API 地址，如 https://api.deepseek.com/v1</string>
-    <string name="llm_model_hint">模型名，如 deepseek-flash</string>
-    <string name="llm_api_key_hint">API Key（本地 Ollama 可留空）</string>
+    <string name="llm_model_hint">模型名，如 deepseek-v4.1-flash</string>
+    <string name="llm_api_key_hint">请输入对应平台的 API Key</string>
     <string name="llm_call_name_hint">艾莲对你的称呼（默认：绳匠）</string>
     <string name="llm_save">保存配置</string>
     <string name="llm_test">测试连接</string>

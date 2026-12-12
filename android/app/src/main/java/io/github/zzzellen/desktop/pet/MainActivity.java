@@ -76,11 +76,13 @@ public final class MainActivity extends Activity {
         public void onStateChanged(boolean busy, String statusText, String currentEmotion) {
             conversationBusy = busy;
             emotionBadge.setText(EllenReplyParser.emotionLabelZh(currentEmotion));
-            if (statusText == null || statusText.isEmpty()) {
-                voiceLiveStatus.setVisibility(View.GONE);
-            } else {
-                voiceLiveStatus.setVisibility(View.VISIBLE);
-                voiceLiveStatus.setText(statusText);
+            if (!recorder.isRecording()) {
+                if (statusText == null || statusText.isEmpty()) {
+                    voiceLiveStatus.setVisibility(View.GONE);
+                } else {
+                    voiceLiveStatus.setVisibility(View.VISIBLE);
+                    voiceLiveStatus.setText(statusText);
+                }
             }
             refreshComposerButton();
         }
@@ -361,7 +363,7 @@ public final class MainActivity extends Activity {
             showLiveStatus("未检测到离线 STT 模型，请在「设置 → 调试台」查看模型目录");
             return;
         }
-        EllenConversationManager.get(this).cancelActive();
+        EllenConversationManager.get(this).cancelActiveSilently();
         refreshTalkButton(true);
         showLiveStatus("正在聆听…（说完自动停，或再点一次停止）");
 

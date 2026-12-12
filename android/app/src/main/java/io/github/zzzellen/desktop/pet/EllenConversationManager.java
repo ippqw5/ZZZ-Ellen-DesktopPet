@@ -166,6 +166,14 @@ final class EllenConversationManager {
     }
 
     void cancelActive() {
+        cancelActiveWithStatus("已停止");
+    }
+
+    void cancelActiveSilently() {
+        cancelActiveWithStatus(null);
+    }
+
+    private void cancelActiveWithStatus(String nextStatus) {
         activeTurnGen.incrementAndGet();
         EllenLlmClient.ActiveCall call = activeCall;
         activeCall = null;
@@ -173,7 +181,16 @@ final class EllenConversationManager {
             call.cancel();
         }
         OfflineVoiceEngine.get(appContext).stopSpeaking();
-        notifyState(false, "已停止", currentEmotion);
+        if (nextStatus != null) {
+            notifyState(false, nextStatus, currentEmotion);
+        } else {
+            this.busy = false;
+            mainHandler.post(() -> {
+                for (Listener l : listeners) {
+                    l.onStateChanged(false, statusText, currentEmotion);
+                }
+            });
+        }
     }
 
     void sendUserMessage(String rawInput, String userMeta, boolean allowSpeak) {
@@ -462,16 +479,36 @@ final class EllenConversationManager {
 
                 List<String> memStrings = new ArrayList<>();
                 EllenMemoryStore memStore = EllenMemoryStore.get(appContext);
+                int savedMemCount = 0;
                 for (EllenReplyParser.MemoryPair mp : EllenReplyParser.parseInlineMemories(fullRaw)) {
-                    memStore.upsert(mp.key, mp.value, "llm");
-                    memStrings.add(mp.key + ": " + mp.value);
+                    if (memStore.upsert(mp.key, mp.value, "llm")) {
+                        savedMemCount++;
+                        memStrings.add("+ " + mp.key + ": " + mp.value);
+                    }
+                }
+                int forgotMemCount = 0;
+                for (String fk : EllenReplyParser.parseInlineForgets(fullRaw)) {
+                    if (memStore.deleteByKey(fk)) {
+                        forgotMemCount++;
+                        memStrings.add("- 遗忘: " + fk);
+                    }
                 }
 
                 String finalVisible = res.visibleText.isEmpty() ? "嗯。" : res.visibleText;
+                StringBuilder metaSb = new StringBuilder();
+                metaSb.append(config.shortBadgeLabel())
+                        .append(" · ")
+                        .append(String.format("%.1fs", elapsedMs / 1000.0));
+                if (savedMemCount > 0) {
+                    metaSb.append(" · 已记住 ").append(savedMemCount).append(" 条");
+                }
+                if (forgotMemCount > 0) {
+                    metaSb.append(" · 已忘掉 ").append(forgotMemCount).append(" 条");
+                }
                 synchronized (EllenConversationManager.this) {
                     assistantEntry.emotion = res.emotion;
                     assistantEntry.text = finalVisible;
-                    assistantEntry.meta = config.shortBadgeLabel() + " · " + String.format("%.1fs", elapsedMs / 1000.0);
+                    assistantEntry.meta = metaSb.toString();
                     String historyUser = image != null ? ("[发了一张图片] " + finalUserText) : finalUserText;
                     llmHistory.add(new EllenLlmClient.Message("user", historyUser));
                     llmHistory.add(new EllenLlmClient.Message("assistant", "[" + res.emotion + "] " + finalVisible));

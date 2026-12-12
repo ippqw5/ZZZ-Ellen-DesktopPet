@@ -89,11 +89,11 @@ final class EllenMemoryStore {
         return items;
     }
 
-    synchronized void upsert(String rawKey, String rawValue, String source) {
+    synchronized boolean upsert(String rawKey, String rawValue, String source) {
         String key = normalize(rawKey, 64);
         String value = normalize(rawValue, 240);
         if (key.isEmpty() || value.isEmpty()) {
-            return;
+            return false;
         }
         List<Item> items = list();
         String nowIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(new Date());
@@ -113,6 +113,86 @@ final class EllenMemoryStore {
             items.remove(0);
         }
         save(items);
+        return true;
+    }
+
+    synchronized boolean updateById(String id, String rawKey, String rawValue, String source) {
+        String key = normalize(rawKey, 64);
+        String value = normalize(rawValue, 240);
+        if (id == null || id.isEmpty() || key.isEmpty() || value.isEmpty()) {
+            return false;
+        }
+        List<Item> items = list();
+        String nowIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(new Date());
+        int targetIdx = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (id.equals(items.get(i).id)) {
+                targetIdx = i;
+                break;
+            }
+        }
+        if (targetIdx < 0) {
+            return upsert(key, value, source);
+        }
+        Item cur = items.get(targetIdx);
+        items.set(targetIdx, new Item(cur.id, cur.category, key, value, source, nowIso));
+        // Deduplicate if renamed onto another existing key.
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (i != targetIdx && items.get(i).key.equalsIgnoreCase(key)) {
+                items.remove(i);
+            }
+        }
+        save(items);
+        return true;
+    }
+
+    synchronized boolean deleteById(String id) {
+        if (id == null || id.isEmpty()) {
+            return false;
+        }
+        List<Item> items = list();
+        boolean removed = false;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (id.equals(items.get(i).id)) {
+                items.remove(i);
+                removed = true;
+            }
+        }
+        if (removed) {
+            save(items);
+        }
+        return removed;
+    }
+
+    synchronized boolean deleteByKey(String rawKey) {
+        String target = normalize(rawKey, 64);
+        if (target.isEmpty()) {
+            return false;
+        }
+        List<Item> items = list();
+        boolean removed = false;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (items.get(i).key.equalsIgnoreCase(target)) {
+                items.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) {
+            String lowTarget = target.toLowerCase(Locale.ROOT);
+            for (int i = items.size() - 1; i >= 0; i--) {
+                String lowKey = items.get(i).key.toLowerCase(Locale.ROOT);
+                String lowVal = items.get(i).value.toLowerCase(Locale.ROOT);
+                if (lowKey.contains(lowTarget) || lowTarget.contains(lowKey) || lowVal.contains(lowTarget)) {
+                    items.remove(i);
+                    removed = true;
+                    break;
+                }
+            }
+        }
+        if (removed) {
+            save(items);
+        }
+        return removed;
     }
 
     synchronized void clear() {

@@ -404,8 +404,9 @@ final class EllenLlmClient {
                 }
                 msgArray.put(obj);
             }
+            String wireModel = resolveWireModelName(config);
             JSONObject body = new JSONObject();
-            body.put("model", config.model);
+            body.put("model", wireModel);
             body.put("messages", msgArray);
             body.put("stream", true);
             body.put("temperature", 0.75);
@@ -418,7 +419,7 @@ final class EllenLlmClient {
                 body.put("tools", tools);
                 body.put("max_tokens", 2048);
             } else {
-                body.put("max_tokens", config.model.toLowerCase(Locale.ROOT).contains("pro") ? 1600 : 280);
+                body.put("max_tokens", wireModel.toLowerCase(Locale.ROOT).contains("pro") ? 1600 : 280);
             }
 
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -521,6 +522,15 @@ final class EllenLlmClient {
                 conn.disconnect();
             }
         }
+    }
+
+    static String resolveWireModelName(EllenLlmConfig config) {
+        if (config == null || config.model == null) return "";
+        String m = config.model.trim();
+        if (config.supportsDeepSeekWebSearch() && "deepseek-v4.1-flash".equalsIgnoreCase(m)) {
+            return "deepseek-flash";
+        }
+        return m;
     }
 
     static String resolveCompletionsEndpoint(String baseUrl) {

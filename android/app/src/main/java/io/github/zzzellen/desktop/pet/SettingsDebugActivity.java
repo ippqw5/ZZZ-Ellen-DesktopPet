@@ -59,6 +59,7 @@ public final class SettingsDebugActivity extends Activity {
     private LinearLayout ollamaModelsTable;
     private TextView btnOllamaRefresh;
     private TextView btnOllamaStop;
+    private View apiKeyContainer;
     private EditText inputBaseUrl;
     private EditText inputModel;
     private EditText inputApiKey;
@@ -73,7 +74,8 @@ public final class SettingsDebugActivity extends Activity {
     private TextView speedNormal;
     private TextView speedFast;
     private TextView memoryTitle;
-    private TextView memoryPreview;
+    private LinearLayout memoryListContainer;
+    private TextView memoryEmptyHint;
     private String selectedPresetId = EllenLlmConfig.Preset.DEEPSEEK.id;
 
     // Debug tab views
@@ -194,6 +196,7 @@ public final class SettingsDebugActivity extends Activity {
         ollamaModelsTable = findViewById(R.id.ollama_models_table);
         btnOllamaRefresh = findViewById(R.id.btn_ollama_refresh);
         btnOllamaStop = findViewById(R.id.btn_ollama_stop);
+        apiKeyContainer = findViewById(R.id.api_key_container);
         inputBaseUrl = findViewById(R.id.input_llm_base_url);
         inputModel = findViewById(R.id.input_llm_model);
         inputApiKey = findViewById(R.id.input_llm_api_key);
@@ -206,7 +209,11 @@ public final class SettingsDebugActivity extends Activity {
         switchLlmAutoSpeak.setChecked(cfg.autoSpeak);
         switchDeepseekWebSearch.setChecked(cfg.webSearch);
         inputBaseUrl.setText(cfg.baseUrl);
-        inputModel.setText(cfg.model);
+        String displayModel = (EllenLlmConfig.Preset.DEEPSEEK.id.equals(cfg.presetId)
+                && "deepseek-flash".equalsIgnoreCase(cfg.model))
+                ? "deepseek-v4.1-flash"
+                : cfg.model;
+        inputModel.setText(displayModel);
         inputApiKey.setText(cfg.apiKey);
         inputCallName.setText(cfg.userCallName);
 
@@ -214,7 +221,7 @@ public final class SettingsDebugActivity extends Activity {
             collectLlmConfig().save(this);
             showLlmTestStatus(checked ? "已开启 DeepSeek 联网搜索" : "已关闭 DeepSeek 联网搜索", false);
         });
-        btnDsFlash.setOnClickListener(v -> selectDeepSeekModel("deepseek-flash"));
+        btnDsFlash.setOnClickListener(v -> selectDeepSeekModel("deepseek-v4.1-flash"));
         btnDsPro.setOnClickListener(v -> selectDeepSeekModel("deepseek-v4-pro"));
 
         btnOllamaRefresh.setOnClickListener(v -> refreshOllamaModelTableFromServer(true));
@@ -353,10 +360,23 @@ public final class SettingsDebugActivity extends Activity {
         refreshVoicePrefChips();
 
         memoryTitle = findViewById(R.id.memory_title);
-        memoryPreview = findViewById(R.id.memory_preview);
+        memoryListContainer = findViewById(R.id.memory_list_container);
+        memoryEmptyHint = findViewById(R.id.memory_empty_hint);
+        findViewById(R.id.btn_add_memory).setOnClickListener(v -> showMemoryEditorDialog(null));
         findViewById(R.id.btn_clear_memory).setOnClickListener(v -> {
-            EllenMemoryStore.get(this).clear();
-            refreshMemories();
+            List<EllenMemoryStore.Item> cur = EllenMemoryStore.get(this).list();
+            if (cur.isEmpty()) {
+                return;
+            }
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("确认清空长期记忆？")
+                    .setMessage("将删除全部 " + cur.size() + " 条长期记忆，删除后艾莲将不再记得这些内容。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清空", (dialog, which) -> {
+                        EllenMemoryStore.get(this).clear();
+                        refreshMemories();
+                    })
+                    .show();
         });
         refreshMemories();
     }
@@ -367,7 +387,11 @@ public final class SettingsDebugActivity extends Activity {
         selectedPresetId = preset.id;
         EllenLlmConfig.PresetValues saved = EllenLlmConfig.loadPresetValues(this, preset);
         inputBaseUrl.setText(saved.baseUrl);
-        inputModel.setText(saved.model);
+        String displayModel = (preset == EllenLlmConfig.Preset.DEEPSEEK
+                && "deepseek-flash".equalsIgnoreCase(saved.model))
+                ? "deepseek-v4.1-flash"
+                : saved.model;
+        inputModel.setText(displayModel);
         inputApiKey.setText(saved.apiKey);
         refreshPresetChips();
     }
@@ -380,6 +404,9 @@ public final class SettingsDebugActivity extends Activity {
         boolean isOllamaPreset = EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId);
         deepseekSectionContainer.setVisibility(isDeepSeekPreset ? View.VISIBLE : View.GONE);
         ollamaSectionContainer.setVisibility(isOllamaPreset ? View.VISIBLE : View.GONE);
+        if (apiKeyContainer != null) {
+            apiKeyContainer.setVisibility(isOllamaPreset ? View.GONE : View.VISIBLE);
+        }
         if (isDeepSeekPreset) {
             refreshDeepSeekModelChips();
         }
@@ -676,17 +703,170 @@ public final class SettingsDebugActivity extends Activity {
     private void refreshMemories() {
         List<EllenMemoryStore.Item> items = EllenMemoryStore.get(this).list();
         memoryTitle.setText("艾莲长期记忆（" + items.size() + " 条）");
+        memoryListContainer.removeAllViews();
         if (items.isEmpty()) {
-            memoryPreview.setText(R.string.memory_empty);
-        } else {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < items.size(); i++) {
-                if (i > 0) sb.append('\n');
-                EllenMemoryStore.Item item = items.get(i);
-                sb.append("• ").append(item.key).append("：").append(item.value);
-            }
-            memoryPreview.setText(sb.toString());
+            memoryListContainer.setVisibility(View.GONE);
+            memoryEmptyHint.setVisibility(View.VISIBLE);
+            memoryEmptyHint.setText(R.string.memory_empty);
+            return;
         }
+
+        memoryEmptyHint.setVisibility(View.GONE);
+        memoryListContainer.setVisibility(View.VISIBLE);
+
+        float d = getResources().getDisplayMetrics().density;
+        int dp4 = Math.round(4 * d);
+        int dp6 = Math.round(6 * d);
+        int dp8 = Math.round(8 * d);
+        int dp10 = Math.round(10 * d);
+        int dp28 = Math.round(28 * d);
+
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                View div = new View(this);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(d)));
+                dlp.topMargin = dp6;
+                dlp.bottomMargin = dp6;
+                div.setLayoutParams(dlp);
+                div.setBackgroundColor(Color.parseColor("#342840"));
+                memoryListContainer.addView(div);
+            }
+
+            final EllenMemoryStore.Item item = items.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp4, 0, dp4);
+
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            icLp.rightMargin = dp8;
+            infoCol.setLayoutParams(icLp);
+
+            LinearLayout keyRow = new LinearLayout(this);
+            keyRow.setOrientation(LinearLayout.HORIZONTAL);
+            keyRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView keyTv = new TextView(this);
+            keyTv.setText(item.key);
+            keyTv.setTextSize(13f);
+            keyTv.setTypeface(null, Typeface.BOLD);
+            keyTv.setTextColor(Color.parseColor("#FAF5F8"));
+            keyRow.addView(keyTv);
+
+            boolean isManual = "user".equalsIgnoreCase(item.source);
+            TextView srcTv = new TextView(this);
+            srcTv.setText(isManual ? "手动" : "艾莲");
+            srcTv.setTextSize(10f);
+            srcTv.setTextColor(Color.parseColor(isManual ? "#7DD3FC" : "#FF8FA3"));
+            LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            srcLp.leftMargin = dp6;
+            srcTv.setLayoutParams(srcLp);
+            keyRow.addView(srcTv);
+            infoCol.addView(keyRow);
+
+            TextView valTv = new TextView(this);
+            valTv.setText(item.value);
+            valTv.setTextSize(12f);
+            valTv.setTextColor(Color.parseColor("#B8A8BE"));
+            valTv.setPadding(0, Math.round(2 * d), 0, 0);
+            infoCol.addView(valTv);
+            row.addView(infoCol);
+
+            TextView editBtn = makeTableActionChip("编辑", false, dp10, dp28);
+            LinearLayout.LayoutParams elp = (LinearLayout.LayoutParams) editBtn.getLayoutParams();
+            elp.rightMargin = dp6;
+            editBtn.setOnClickListener(v -> showMemoryEditorDialog(item));
+            row.addView(editBtn);
+
+            TextView delBtn = makeTableActionChip("删除", false, dp10, dp28);
+            delBtn.setTextColor(Color.parseColor("#FF8FA3"));
+            delBtn.setOnClickListener(v -> {
+                EllenMemoryStore.get(this).deleteById(item.id);
+                refreshMemories();
+            });
+            row.addView(delBtn);
+
+            memoryListContainer.addView(row);
+        }
+    }
+
+    private void showMemoryEditorDialog(EllenMemoryStore.Item existing) {
+        float d = getResources().getDisplayMetrics().density;
+        int padH = Math.round(20 * d);
+        int padV = Math.round(12 * d);
+        int dp8 = Math.round(8 * d);
+
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(padH, padV, padH, dp8);
+
+        TextView keyLabel = new TextView(this);
+        keyLabel.setText("标题 / 键名");
+        keyLabel.setTextSize(12f);
+        keyLabel.setTextColor(Color.parseColor("#B8A8BE"));
+        form.addView(keyLabel);
+
+        EditText keyInput = new EditText(this);
+        keyInput.setHint("例如：饮品偏好、工作作息、对我的称呼");
+        keyInput.setSingleLine(true);
+        keyInput.setTextColor(Color.parseColor("#FAF5F8"));
+        keyInput.setHintTextColor(Color.parseColor("#7C6D85"));
+        if (existing != null) {
+            keyInput.setText(existing.key);
+        }
+        form.addView(keyInput);
+
+        TextView valLabel = new TextView(this);
+        valLabel.setText("记忆内容");
+        valLabel.setTextSize(12f);
+        valLabel.setTextColor(Color.parseColor("#B8A8BE"));
+        LinearLayout.LayoutParams vlLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        vlLp.topMargin = dp8;
+        valLabel.setLayoutParams(vlLp);
+        form.addView(valLabel);
+
+        EditText valInput = new EditText(this);
+        valInput.setHint("例如：喜欢喝无糖冰美式，晚上十点后提醒早点睡");
+        valInput.setMinLines(2);
+        valInput.setMaxLines(4);
+        valInput.setTextColor(Color.parseColor("#FAF5F8"));
+        valInput.setHintTextColor(Color.parseColor("#7C6D85"));
+        if (existing != null) {
+            valInput.setText(existing.value);
+        }
+        form.addView(valInput);
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(existing == null ? "新增长期记忆" : "编辑长期记忆")
+                .setView(form)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    String k = textOf(keyInput);
+                    String v = textOf(valInput);
+                    if (k.isEmpty() && v.isEmpty()) {
+                        return;
+                    }
+                    if (k.isEmpty()) {
+                        k = "个人偏好";
+                    }
+                    if (v.isEmpty()) {
+                        v = k;
+                    }
+                    EllenMemoryStore store = EllenMemoryStore.get(this);
+                    if (existing == null) {
+                        store.upsert(k, v, "user");
+                    } else {
+                        store.updateById(existing.id, k, v, "user");
+                    }
+                    refreshMemories();
+                })
+                .show();
     }
 
     private void initDebugTab() {

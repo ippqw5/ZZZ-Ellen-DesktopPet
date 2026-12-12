@@ -197,7 +197,7 @@
                             android:focusable="true"
                             android:gravity="center"
                             android:singleLine="true"
-                            android:text="deepseek-flash"
+                            android:text="deepseek-v4.1-flash"
                             android:textColor="@color/accent_coral_dark"
                             android:textSize="12sp" />
 
@@ -335,28 +335,35 @@
                     android:textColorHint="@color/text_muted"
                     android:textSize="13sp" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="API Key"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <EditText
-                    android:id="@+id/input_llm_api_key"
+                <LinearLayout
+                    android:id="@+id/api_key_container"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:background="@drawable/bg_input"
-                    android:hint="@string/llm_api_key_hint"
-                    android:inputType="textPassword"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13sp" />
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="API Key"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/input_llm_api_key"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_input"
+                        android:hint="@string/llm_api_key_hint"
+                        android:inputType="textPassword"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13sp" />
+                </LinearLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -662,6 +669,21 @@
                         android:textSize="16sp" />
 
                     <TextView
+                        android:id="@+id/btn_add_memory"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_badge_ice"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="+ 新增"
+                        android:textColor="@color/accent_ice"
+                        android:textSize="12sp" />
+
+                    <TextView
                         android:id="@+id/btn_clear_memory"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
@@ -677,10 +699,25 @@
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/memory_preview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="聊天中交代偏好时艾莲会自动记录，也可以在这里手动新增、编辑或删除，下一轮对话立即生效。"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:id="@+id/memory_list_container"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/memory_empty_hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
                     android:lineSpacingExtra="3dp"
                     android:text="@string/memory_empty"
                     android:textColor="@color/text_secondary"

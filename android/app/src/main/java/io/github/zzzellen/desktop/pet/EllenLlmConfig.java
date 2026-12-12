@@ -23,7 +23,7 @@ final class EllenLlmConfig {
     private static final String KEY_ALLOW_SCREEN_CAPTURE = "allow_screen_capture";
 
     enum Preset {
-        DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash", false),
+        DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-v4.1-flash", false),
         OLLAMA("ollama", "Ollama 本地", "http://127.0.0.1:11434", "qwen2.5:1.5b", true),
         SILICONFLOW("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", false),
         ZHIPU("zhipu", "智谱", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", false),
@@ -145,7 +145,11 @@ final class EllenLlmConfig {
         }
         Preset p = Preset.fromId(presetId);
         if (p == Preset.DEEPSEEK) {
-            return isWebSearchEffective() ? "DeepSeek · 联网" : "DeepSeek";
+            String lowModel = model.toLowerCase(Locale.ROOT);
+            String modelLabel = lowModel.contains("pro")
+                    ? "V4 Pro"
+                    : (lowModel.contains("flash") ? "V4.1 Flash" : "DeepSeek");
+            return isWebSearchEffective() ? (modelLabel + " · 联网") : modelLabel;
         }
         if (p != Preset.CUSTOM) {
             return p.labelZh;

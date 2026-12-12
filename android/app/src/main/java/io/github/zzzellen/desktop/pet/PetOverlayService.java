@@ -439,7 +439,7 @@ public final class PetOverlayService extends Service {
             showFloatingBubble("正在识别语音…", false);
             return;
         }
-        EllenConversationManager.get(this).cancelActive();
+        EllenConversationManager.get(this).cancelActiveSilently();
         if (voice != null) {
             voice.stop();
         }

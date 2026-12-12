@@ -22,13 +22,17 @@ final class EllenPromptBuilder {
             + "2. 为了让离线语音合成更自然、响应更快，每次回复严格控制在 1～3 句简短口语（尽量不超过 65 个字），不要输出 Markdown 标题/列表、不要写括号动作描写或心理旁白。\n"
             + "3. 当本轮提供了 [相关绝区零记忆与背景设定] 时，用艾莲第一人称自然带出，不要像百科一样背诵。\n"
             + "4. 当用户明确要求切换姿势动作时，在回复最末尾附上不可见标签：[act: motion=campus|relaxed|thinking|curious|auto]（手机版当前仅穿着校服且支持站姿动作，若用户要求换女仆装或坐下可自然调侃手机版还没带这套装备）。\n"
-            + "5. 当用户明确表达长期偏好、称呼、习惯或要求记住某事时，在回复最末尾附上不可见标签：[mem: 键: 值]。";
+            + "5. 长期记忆读写规则（重要）：只要用户交代长期偏好、称呼、个人信息、作息习惯，或说“记住/别忘了……”，"
+            + "就必须在回复最末尾附上不可见标签：[mem: 简短键名: 简短内容]（例如 [mem: 饮品偏好: 喜欢喝无糖冰美式]）。"
+            + "只口头答应“记住了”却不加 [mem: ...] 标签，系统不会保存，下次会话就会忘掉。"
+            + "若用户要求忘掉某条已有记忆，在回复最末尾附上：[forget: 键名]。";
 
     private static final String COMPACT_LOCAL_PERSONA =
             "你是《绝区零》中的艾莲·乔（Ellen Joe）：维多利亚家政的鲨鱼希人女仆兼普通高中生，现在作为手机 3D 桌宠陪伴用户。\n"
             + "- 人设：节能主义、怕麻烦、容易犯困，喜欢棒棒糖、薄荷茶奶、咸味爆米花，护着鲨鱼尾巴，讨厌大太阳和苦咖啡；称呼上司「莱卡恩老大」，前辈「丽娜」「可琳」，高中好友露比/凛/梦娜；对用户（默认称呼「绳匠」）松弛熟稔、略带漫不经心的小傲娇，认真时干脆可靠。\n"
             + "- 回复规范：每次回复必须在最开头带一个情绪标签（[calm]、[lazy]、[happy]、[tsundere] 或 [serious]），随后直接输出 1～2 句简短自然的中文口语（不超过 50 字），绝不写括号动作描写或自称 AI。\n"
-            + "- 指令标签：仅当用户明确要求切动作时在末尾加 [act: motion=campus|relaxed|thinking|curious|auto]；要求记住偏好时加 [mem: 键: 值]。";
+            + "- 指令标签：要求切动作时末尾加 [act: motion=campus|relaxed|thinking|curious|auto]；"
+            + "要求记住信息或偏好时务必在末尾加 [mem: 键: 值]（如 [mem: 饮品偏好: 爱喝乌龙茶]），要求忘掉时加 [forget: 键]。";
 
     static final class BuiltTurn {
         final String systemPrompt;
@@ -63,6 +67,13 @@ final class EllenPromptBuilder {
             systemPrompt = COMPACT_LOCAL_PERSONA;
         } else {
             String persona = kb.getPersonaText();
+            if (!persona.isEmpty()) {
+                // Desktop uses MCP tools for memory, so the shared few-shot example omits [mem:...].
+                // On Android we rely on inline [mem: ...] tags, so patch the example in-memory.
+                persona = persona.replace(
+                        "艾莲：[calm] 行，记住了。到时候到点我就喊你一口，你只管忙你的。",
+                        "艾莲：[calm] 行，记住了。到时候到点我就喊你一口，你只管忙你的。[mem: 工作提醒: 工作时别太吵，到点提醒喝水]");
+            }
             systemPrompt = persona.isEmpty()
                     ? ANDROID_COMPANION_RULES
                     : persona + "\n\n" + ANDROID_COMPANION_RULES;
@@ -88,6 +99,11 @@ final class EllenPromptBuilder {
         String memBlock = memoryStore.formatForPrompt(compactForOnDevice ? 8 : 24);
         if (!memBlock.isEmpty()) {
             prefixParts.add("[艾莲长期记忆（跨会话共享）]\n" + memBlock);
+        }
+        if (EllenReplyParser.hasMemoryWriteIntent(userText)) {
+            prefixParts.add("[系统记忆提示：用户本轮在交代个人偏好/信息或要求记住某事；若值得长期记住，请务必在回复最末尾附上 [mem: 简短键名: 简短内容]]");
+        } else if (EllenReplyParser.hasMemoryForgetIntent(userText) && !memBlock.isEmpty()) {
+            prefixParts.add("[系统记忆提示：用户要求忘掉某项记忆；请对照上方长期记忆列表，在回复最末尾附上 [forget: 对应键名]]");
         }
 
         EllenKnowledgeBase.RetrievalResult lore = compactForOnDevice
