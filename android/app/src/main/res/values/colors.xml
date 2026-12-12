@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#261B29</color>
+    <color name="bg_screen">#141019</color>
+    <color name="bg_card">#1F1827</color>
+    <color name="bg_card_elevated">#282032</color>
+    <color name="stroke_subtle">#362B42</color>
+    <color name="accent_coral">#FF8FA3</color>
+    <color name="accent_coral_dark">#2B141D</color>
+    <color name="accent_ice">#7DD3FC</color>
+    <color name="text_primary">#FAF5F8</color>
+    <color name="text_secondary">#B8A8BE</color>
+    <color name="text_muted">#7C6D85</color>
+</resources>

@@ -28,6 +28,7 @@ final class PetWebView extends WebView {
     private boolean paused;
     private boolean held;
     private boolean enhancedRendering = true;
+    private String motion = "auto";
 
     PetWebView(Context context, Runnable onFailure, Consumer<String> onIdleChanged) {
         super(context);
@@ -84,11 +85,36 @@ final class PetWebView extends WebView {
         syncRendererMode();
     }
 
+    void setMotion(String nextMotion) {
+        String clean = (nextMotion == null || nextMotion.isEmpty()) ? "auto" : nextMotion.toLowerCase();
+        if (!clean.matches("auto|campus|relaxed|thinking|curious")) {
+            return;
+        }
+        this.motion = clean;
+        syncRendererMotion();
+    }
+
     void startLipSync(String voiceId) {
         if (voiceId == null || !voiceId.matches("[A-Za-z0-9_-]+")) {
             return;
         }
         evaluateJavascript("window.ellenPet && window.ellenPet.startLipSync('" + voiceId + "')", null);
+    }
+
+    void startLipSyncFrames(int[] frames) {
+        if (frames == null || frames.length < 5) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder(frames.length * 4 + 64);
+        sb.append("window.ellenPet && window.ellenPet.startLipSyncFrames([");
+        for (int i = 0; i < frames.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(frames[i]);
+        }
+        sb.append("])");
+        evaluateJavascript(sb.toString(), null);
     }
 
     void stopLipSync() {
@@ -105,6 +131,10 @@ final class PetWebView extends WebView {
 
     private void syncRendererMode() {
         evaluateJavascript("window.ellenPet && window.ellenPet.setEnhancedRendering(" + enhancedRendering + ")", null);
+    }
+
+    private void syncRendererMotion() {
+        evaluateJavascript("window.ellenPet && window.ellenPet.setMotion && window.ellenPet.setMotion('" + motion + "')", null);
     }
 
     private final class NativeBridge {
@@ -172,6 +202,7 @@ final class PetWebView extends WebView {
             syncRendererPause();
             syncRendererHeld();
             syncRendererMode();
+            syncRendererMotion();
         }
 
         @Override

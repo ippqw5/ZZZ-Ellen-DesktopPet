@@ -1,22 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">艾莲桌宠</string>
-    <string name="title">艾莲</string>
-    <string name="subtitle">3D 桌宠</string>
-    <string name="instructions">轻触艾莲可触发语音，单指拖动可拎起，双指捏合可放大或缩小。</string>
+    <string name="app_name">艾莲·乔</string>
+    <string name="title">艾莲·乔</string>
+    <string name="subtitle">维多利亚家政 · 3D 桌宠</string>
+    <string name="instructions">轻触互动 · 长按语音 · 单指拎起 · 双指缩放</string>
     <string name="voice_enabled">事件语音</string>
-    <string name="render_mode">渲染效果</string>
+    <string name="render_mode">渲染</string>
     <string name="render_standard">普通</string>
     <string name="render_enhanced">增强</string>
-    <string name="permission_needed">请允许艾莲显示在其他应用上层。</string>
-    <string name="pet_hidden">艾莲已隐藏。</string>
-    <string name="pet_visible">艾莲已显示在屏幕上。</string>
-    <string name="overlay_failed">无法打开桌宠悬浮窗。</string>
-    <string name="renderer_failed">3D 视图已停止。轻触「显示艾莲」即可重新打开。</string>
-    <string name="allow_overlay">允许悬浮窗</string>
+    <string name="permission_needed">需要悬浮窗权限才能显示艾莲</string>
+    <string name="pet_hidden">悬浮窗已隐藏</string>
+    <string name="pet_visible">悬浮窗运行中</string>
+    <string name="overlay_failed">无法打开桌宠悬浮窗</string>
+    <string name="renderer_failed">3D 视图已停止，轻触重新打开</string>
+    <string name="allow_overlay">授予权限</string>
     <string name="show_pet">显示艾莲</string>
     <string name="hide_pet">隐藏艾莲</string>
     <string name="notification_channel">桌宠</string>
     <string name="notification_title">艾莲正在运行</string>
-    <string name="notification_text">轻触打开桌宠控制界面。</string>
+    <string name="notification_text">轻触打开桌宠，或直接点击说话。</string>
+
+    <string name="open_settings_debug">设置</string>
+    <string name="chat_title">和艾莲聊天</string>
+    <string name="chat_clear">新对话</string>
+    <string name="chat_input_hint">和艾莲聊点什么…</string>
+    <string name="voice_talk">说话</string>
+    <string name="voice_listening">停止</string>
+    <string name="voice_stop">停止</string>
+    <string name="send">发送</string>
+
+    <string name="settings_debug_title">设置与调试</string>
+    <string name="tab_settings">对话与语音设置</string>
+    <string name="tab_debug">调试台</string>
+    <string name="llm_section_title">LLM 对话大脑</string>
+    <string name="llm_section_desc">复用桌面端艾莲人设、绝区零词条与情绪/动作/记忆标签</string>
+    <string name="llm_enable_switch">启用 LLM 对话（兼容 OpenAI 接口）</string>
+    <string name="llm_auto_speak_switch">艾莲回复自动离线朗读</string>
+    <string name="llm_base_url_hint">API 地址，如 https://api.deepseek.com/v1</string>
+    <string name="llm_model_hint">模型名，如 deepseek-chat</string>
+    <string name="llm_api_key_hint">API Key（本地 Ollama 可留空）</string>
+    <string name="llm_call_name_hint">艾莲对你的称呼（默认：绳匠）</string>
+    <string name="llm_save">保存配置</string>
+    <string name="llm_test">测试连接</string>
+
+    <string name="voice_pref_title">离线语音偏好</string>
+    <string name="voice_quality_label">合成档位</string>
+    <string name="voice_quality_hint">极速：短参考3步 · 均衡：短参考4步 · 高质：全参考4步</string>
+    <string name="quality_fast">极速</string>
+    <string name="quality_balanced">均衡</string>
+    <string name="quality_high">高质</string>
+    <string name="voice_speed_label">朗读语速</string>
+    <string name="speed_slow">慢 0.84x</string>
+    <string name="speed_normal">适中 0.92x</string>
+    <string name="speed_fast">原速 1.0x</string>
+
+    <string name="memory_section_title">艾莲长期记忆</string>
+    <string name="memory_clear">清空记忆</string>
+    <string name="memory_empty">暂无长期记忆。聊天中说“记住我喜欢…”时艾莲会自动记录。</string>
+
+    <string name="debug_models_title">本地模型与设定诊断</string>
+    <string name="debug_tts_title">TTS 情绪声线直测</string>
+    <string name="debug_stt_title">STT 识别与复读测试</string>
+    <string name="debug_llm_title">最近一轮 LLM 标签与检索日志</string>
+    <string name="voice_echo_mode">复读模式（跳过 LLM，直接念出识别文本）</string>
+    <string name="voice_emotion_label">手动情绪声线</string>
+    <string name="emo_calm">平静</string>
+    <string name="emo_lazy">慵懒</string>
+    <string name="emo_happy">开心</string>
+    <string name="emo_tsundere">傲娇</string>
+    <string name="emo_serious">认真</string>
+    <string name="tts_input_hint">输入测试台词…</string>
+    <string name="tts_default_sample">好困啊，今天的工作能不能先放一放，我想趴在桌上歇会儿。</string>
+    <string name="tts_speak">合成朗读</string>
+    <string name="debug_stt_test">测试离线 STT</string>
 </resources>

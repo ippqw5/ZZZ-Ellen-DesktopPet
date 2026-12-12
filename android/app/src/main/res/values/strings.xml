@@ -1,22 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Ellen Desktop Pet</string>
-    <string name="title">Ellen</string>
-    <string name="subtitle">3D Desktop Pet</string>
-    <string name="instructions">Tap Ellen to hear her, drag to lift, or pinch with two fingers to resize.</string>
+    <string name="app_name">Ellen Joe</string>
+    <string name="title">Ellen Joe</string>
+    <string name="subtitle">Victoria Housekeeping · 3D Pet</string>
+    <string name="instructions">Tap to interact · Long-press to talk · Drag to lift · Pinch to resize</string>
     <string name="voice_enabled">Event voices</string>
-    <string name="render_mode">Rendering mode</string>
+    <string name="render_mode">Render</string>
     <string name="render_standard">Standard</string>
     <string name="render_enhanced">Enhanced</string>
-    <string name="permission_needed">Allow Ellen to display over other apps.</string>
-    <string name="pet_hidden">Ellen is hidden.</string>
-    <string name="pet_visible">Ellen is on screen.</string>
-    <string name="overlay_failed">Couldn’t open the pet overlay.</string>
-    <string name="renderer_failed">Ellen’s 3D view stopped. Tap Show Ellen to reopen it.</string>
+    <string name="permission_needed">Overlay permission is needed to show Ellen</string>
+    <string name="pet_hidden">Overlay hidden</string>
+    <string name="pet_visible">Overlay active</string>
+    <string name="overlay_failed">Couldn’t open the pet overlay</string>
+    <string name="renderer_failed">3D view stopped. Tap Show Ellen to reopen</string>
     <string name="allow_overlay">Allow overlay</string>
     <string name="show_pet">Show Ellen</string>
     <string name="hide_pet">Hide Ellen</string>
     <string name="notification_channel">Desktop pet</string>
     <string name="notification_title">Ellen is running</string>
-    <string name="notification_text">Tap to open pet controls.</string>
+    <string name="notification_text">Tap to open pet controls or talk.</string>
+
+    <string name="open_settings_debug">Settings</string>
+    <string name="chat_title">Chat with Ellen</string>
+    <string name="chat_clear">New chat</string>
+    <string name="chat_input_hint">Say something to Ellen…</string>
+    <string name="voice_talk">Talk</string>
+    <string name="voice_listening">Stop</string>
+    <string name="voice_stop">Stop</string>
+    <string name="send">Send</string>
+
+    <string name="settings_debug_title">Settings &amp; Debug</string>
+    <string name="tab_settings">Chat &amp; Voice</string>
+    <string name="tab_debug">Debug Lab</string>
+    <string name="llm_section_title">LLM Companion Brain</string>
+    <string name="llm_section_desc">Shares Windows Ellen persona, ZZZ lorebook, and emotion/action/memory tags</string>
+    <string name="llm_enable_switch">Enable LLM chat (OpenAI-compatible)</string>
+    <string name="llm_auto_speak_switch">Auto-speak Ellen replies offline</string>
+    <string name="llm_base_url_hint">Base URL, e.g. https://api.deepseek.com/v1</string>
+    <string name="llm_model_hint">Model, e.g. deepseek-chat</string>
+    <string name="llm_api_key_hint">API Key (optional for local Ollama)</string>
+    <string name="llm_call_name_hint">How Ellen calls you (default: 绳匠)</string>
+    <string name="llm_save">Save</string>
+    <string name="llm_test">Test</string>
+
+    <string name="voice_pref_title">Offline Voice Preferences</string>
+    <string name="voice_quality_label">Synthesis tier</string>
+    <string name="voice_quality_hint">Fast: short ref 3 steps · Balanced: short ref 4 steps · High: full ref 4 steps</string>
+    <string name="quality_fast">Fast</string>
+    <string name="quality_balanced">Balanced</string>
+    <string name="quality_high">High</string>
+    <string name="voice_speed_label">Speech speed</string>
+    <string name="speed_slow">0.84x</string>
+    <string name="speed_normal">0.92x</string>
+    <string name="speed_fast">1.0x</string>
+
+    <string name="memory_section_title">Ellen Long-Term Memory</string>
+    <string name="memory_clear">Clear</string>
+    <string name="memory_empty">No saved memories yet.</string>
+
+    <string name="debug_models_title">Local Models &amp; Lore Diagnostics</string>
+    <string name="debug_tts_title">Direct Emotion TTS Test</string>
+    <string name="debug_stt_title">STT &amp; Echo Test</string>
+    <string name="debug_llm_title">Last LLM Raw Tags &amp; Retrieval</string>
+    <string name="voice_echo_mode">Echo mode (bypass LLM, speak STT text)</string>
+    <string name="voice_emotion_label">Manual emotion voice</string>
+    <string name="emo_calm">Calm</string>
+    <string name="emo_lazy">Lazy</string>
+    <string name="emo_happy">Happy</string>
+    <string name="emo_tsundere">Tsundere</string>
+    <string name="emo_serious">Serious</string>
+    <string name="tts_input_hint">Type a test line…</string>
+    <string name="tts_default_sample">好困啊，今天的工作能不能先放一放，我想趴在桌上歇会儿。</string>
+    <string name="tts_speak">Speak</string>
+    <string name="debug_stt_test">Test Offline STT</string>
 </resources>

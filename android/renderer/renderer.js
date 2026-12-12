@@ -28,6 +28,9 @@ let avatar;
 let mixer;
 let idleActions = [];
 let activeIdleSlot = 0;
+let lockedIdleSlot = -1;
+let manualBlendFromSlot = -1;
+let manualBlendStartTime = -1;
 let dragAction;
 let springBones;
 let springAccumulator = 0;
@@ -64,18 +67,30 @@ function updateActionWeights(nowSeconds) {
   const phase = smoothstep((nowSeconds - pickupStartTime) / pickupTransition);
   pickupWeight = pickupStartWeight + (target - pickupStartWeight) * phase;
 
-  const slot = Math.floor(nowSeconds / idleSlotSeconds) % idleActions.length;
+  const autoSlot = Math.floor(nowSeconds / idleSlotSeconds) % idleActions.length;
+  const slot = lockedIdleSlot >= 0 ? lockedIdleSlot : autoSlot;
   const slotPhase = nowSeconds % idleSlotSeconds;
   if (slot !== activeIdleSlot) {
+    manualBlendFromSlot = activeIdleSlot;
+    manualBlendStartTime = nowSeconds;
     activeIdleSlot = slot;
     idleActions[slot].reset().play();
     window.ellenNative?.onIdleChanged(idleClipNames[slot]);
   }
 
   const idleWeight = 1 - pickupWeight;
-  const blending = nowSeconds >= idleSlotSeconds && slotPhase < idleBlendSeconds;
-  const prevSlot = (slot + idleActions.length - 1) % idleActions.length;
-  const currentFactor = blending ? slotPhase / idleBlendSeconds : 1;
+  let blending = false;
+  let prevSlot = -1;
+  let currentFactor = 1;
+  if (manualBlendFromSlot >= 0 && manualBlendFromSlot !== slot && (nowSeconds - manualBlendStartTime) < idleBlendSeconds) {
+    blending = true;
+    prevSlot = manualBlendFromSlot;
+    currentFactor = Math.max(0, Math.min(1, (nowSeconds - manualBlendStartTime) / idleBlendSeconds));
+  } else if (lockedIdleSlot < 0 && nowSeconds >= idleSlotSeconds && slotPhase < idleBlendSeconds) {
+    blending = true;
+    prevSlot = (slot + idleActions.length - 1) % idleActions.length;
+    currentFactor = slotPhase / idleBlendSeconds;
+  }
 
   for (let i = 0; i < idleActions.length; i++) {
     let w = 0;
@@ -122,6 +137,14 @@ window.ellenPet = {
       lipSyncClip = null;
     }
   },
+  startLipSyncFrames(frames) {
+    if (Array.isArray(frames) && frames.length >= 5) {
+      lipSyncClip = frames;
+      lipSyncStartMs = performance.now();
+    } else {
+      lipSyncClip = null;
+    }
+  },
   stopLipSync() {
     lipSyncClip = null;
   },
@@ -130,6 +153,16 @@ window.ellenPet = {
     if (shading) {
       shading.setEnhanced(enhancedRendering);
       if (renderer && avatar) render();
+    }
+  },
+  setMotion(name) {
+    if (!name || name === 'auto') {
+      lockedIdleSlot = -1;
+      return;
+    }
+    const idx = idleClipNames.indexOf(String(name).toLowerCase());
+    if (idx >= 0) {
+      lockedIdleSlot = idx;
     }
   },
 };

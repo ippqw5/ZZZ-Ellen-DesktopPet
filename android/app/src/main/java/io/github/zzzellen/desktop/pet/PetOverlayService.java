@@ -1,5 +1,6 @@
 package io.github.zzzellen.desktop.pet;
 
+import android.Manifest;
 import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
@@ -12,8 +13,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
@@ -24,18 +27,24 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.widget.TextView;
+
+import java.util.List;
 
 public final class PetOverlayService extends Service {
     private static final String STOP = "io.github.zzzellen.desktop.pet.STOP";
+    private static final String VOICE_LISTEN = "io.github.zzzellen.desktop.pet.VOICE_LISTEN";
     private static final String CHANNEL_ID = "pet_overlay";
     private static final int NOTIFICATION_ID = 1;
     private static final String POSITION_X = "position_x";
@@ -50,11 +59,17 @@ public final class PetOverlayService extends Service {
     private static final float MAX_SCALE = 2.0f;
     private static final float MAX_HEIGHT_FRACTION = 0.85f;
     private static final float MAX_WIDTH_FRACTION = 0.95f;
+    private static final long LONG_PRESS_VOICE_MS = 450L;
+    private static final long BUBBLE_AUTO_HIDE_MS = 4800L;
     private static final String TAG = "EllenOverlay";
 
     private static int status = R.string.pet_hidden;
     private static Runnable statusObserver;
     private static PetOverlayService activeInstance;
+    private static volatile boolean dynamicSpeaking;
+    private static volatile String activeMotion = "auto";
+
+    private final VoiceRecorder overlayRecorder = new VoiceRecorder();
 
     private SharedPreferences preferences;
     private AppOpsManager appOps;
@@ -63,8 +78,11 @@ public final class PetOverlayService extends Service {
     private WindowManager windows;
     private WindowManager.LayoutParams params;
     private PetWebView pet;
+    private TextView bubbleView;
+    private WindowManager.LayoutParams bubbleParams;
     private PetVoicePlayer voice;
     private boolean dragVoiceTriggered;
+    private boolean longPressTriggered;
     private int maxX;
     private int maxY;
     private int baseHeight;
@@ -87,6 +105,40 @@ public final class PetOverlayService extends Service {
     private float pinchStartCenterY;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideBubbleRunnable = this::hideFloatingBubble;
+    private final Runnable longPressVoiceRunnable = () -> {
+        if (pet == null || dragging || pinching) {
+            return;
+        }
+        longPressTriggered = true;
+        pet.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        triggerOverlayVoiceListen();
+    };
+    private final EllenConversationManager.Listener overlayChatListener = new EllenConversationManager.Listener() {
+        @Override
+        public void onMessagesChanged(List<EllenConversationManager.ChatEntry> messages) {
+            if (pet == null || messages == null || messages.isEmpty()) {
+                return;
+            }
+            EllenConversationManager.ChatEntry last = messages.get(messages.size() - 1);
+            if (!last.isUser && last.text != null && !last.text.isEmpty() && !"…".equals(last.text)) {
+                String emo = EllenReplyParser.emotionLabelZh(last.emotion);
+                showFloatingBubble("[" + emo + "] " + last.text, false);
+            }
+        }
+
+        @Override
+        public void onStateChanged(boolean busy, String statusText, String currentEmotion) {
+            if (pet == null) {
+                return;
+            }
+            if (busy && statusText != null && statusText.contains("思考")) {
+                showFloatingBubble("艾莲思考中…", false);
+            } else if (!busy && bubbleView != null && bubbleView.getVisibility() == View.VISIBLE) {
+                scheduleBubbleHide(BUBBLE_AUTO_HIDE_MS);
+            }
+        }
+    };
     private final AppOpsManager.OnOpChangedListener overlayPermissionWatcher =
             (op, packageName) -> mainHandler.post(() -> {
                 if (!Settings.canDrawOverlays(this)) {
@@ -137,6 +189,63 @@ public final class PetOverlayService extends Service {
         if (instance != null && instance.pet != null) {
             instance.pet.setEnhancedRendering(enhanced);
         }
+    }
+
+    static String currentMotion() {
+        return activeMotion;
+    }
+
+    static void applyMotion(String motion) {
+        if (motion == null || motion.isEmpty()) {
+            return;
+        }
+        String normalized = motion.toLowerCase();
+        if ("stand".equals(normalized) || "standing".equals(normalized)) {
+            normalized = "campus";
+        }
+        if (!normalized.matches("auto|campus|relaxed|thinking|curious")) {
+            return;
+        }
+        activeMotion = normalized;
+        final String target = normalized;
+        PetOverlayService instance = activeInstance;
+        if (instance == null) {
+            return;
+        }
+        instance.mainHandler.post(() -> {
+            if (instance.pet != null) {
+                instance.pet.setMotion(target);
+            }
+        });
+    }
+
+    static void startDynamicLipSync(int[] frames) {
+        dynamicSpeaking = true;
+        PetOverlayService instance = activeInstance;
+        if (instance == null) {
+            return;
+        }
+        instance.mainHandler.post(() -> {
+            if (instance.voice != null) {
+                instance.voice.stop();
+            }
+            if (instance.pet != null && frames != null && frames.length >= 5) {
+                instance.pet.startLipSyncFrames(frames);
+            }
+        });
+    }
+
+    static void stopDynamicLipSync() {
+        dynamicSpeaking = false;
+        PetOverlayService instance = activeInstance;
+        if (instance == null) {
+            return;
+        }
+        instance.mainHandler.post(() -> {
+            if (instance.pet != null) {
+                instance.pet.stopLipSync();
+            }
+        });
     }
 
     static int status() {
@@ -204,10 +313,18 @@ public final class PetOverlayService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (intent != null && VOICE_LISTEN.equals(intent.getAction())) {
+            triggerOverlayVoiceListen();
+            return START_NOT_STICKY;
+        }
 
         Notification notification = createNotification();
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            }
+            startForeground(NOTIFICATION_ID, notification, fgsType);
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
@@ -250,6 +367,7 @@ public final class PetOverlayService extends Service {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        EllenConversationManager.get(this).removeListener(overlayChatListener);
         unregisterReceiver(screenStateReceiver);
         appOps.stopWatchingMode(overlayPermissionWatcher);
         mainHandler.removeCallbacksAndMessages(null);
@@ -257,6 +375,8 @@ public final class PetOverlayService extends Service {
             voice.stop();
             voice = null;
         }
+        overlayRecorder.stop();
+        OfflineVoiceEngine.get(this).stopSpeaking();
         closeOverlay();
         stopForeground(STOP_FOREGROUND_REMOVE);
         if (isShowing()) {
@@ -275,6 +395,8 @@ public final class PetOverlayService extends Service {
         PendingIntent openControls = PendingIntent.getActivity(this, 0, controls, PendingIntent.FLAG_IMMUTABLE);
         Intent stop = new Intent(this, PetOverlayService.class).setAction(STOP);
         PendingIntent stopOverlay = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
+        Intent talk = new Intent(this, PetOverlayService.class).setAction(VOICE_LISTEN);
+        PendingIntent talkOverlay = PendingIntent.getService(this, 2, talk, PendingIntent.FLAG_IMMUTABLE);
 
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_pet)
@@ -282,10 +404,76 @@ public final class PetOverlayService extends Service {
                 .setContentText(getString(R.string.notification_text))
                 .setContentIntent(openControls)
                 .addAction(new Notification.Action.Builder(
+                        null, getString(R.string.voice_talk), talkOverlay).build())
+                .addAction(new Notification.Action.Builder(
                         null, getString(R.string.hide_pet), stopOverlay).build())
                 .setOngoing(true)
                 .setShowWhen(false)
                 .build();
+    }
+
+    private void triggerOverlayVoiceListen() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            showFloatingBubble("需要麦克风权限，正在打开应用授权…", true);
+            Intent open = new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(open);
+            return;
+        }
+        OfflineVoiceEngine engine = OfflineVoiceEngine.get(this);
+        if (!engine.inspectModels().sttReady) {
+            showFloatingBubble("未检测到离线语音模型", true);
+            return;
+        }
+        if (overlayRecorder.isRecording()) {
+            overlayRecorder.stop();
+            showFloatingBubble("正在识别语音…", false);
+            return;
+        }
+        EllenConversationManager.get(this).cancelActive();
+        if (voice != null) {
+            voice.stop();
+        }
+        showFloatingBubble("正在聆听…（说完自动停）", false);
+        overlayRecorder.start(true, new VoiceRecorder.Listener() {
+            @Override
+            public void onLevel(float normalizedRms) {}
+
+            @Override
+            public void onFinished(float[] samples16k, boolean hasSpeech) {
+                mainHandler.post(() -> {
+                    if (!hasSpeech || samples16k.length < VoiceRecorder.SAMPLE_RATE / 4) {
+                        showFloatingBubble("没听清，再长按我说一遍吧", true);
+                        return;
+                    }
+                    showFloatingBubble("离线识别中…", false);
+                    engine.transcribeAsync(samples16k, new OfflineVoiceEngine.TranscribeCallback() {
+                        @Override
+                        public void onResult(String text, long elapsedMs) {
+                            if (text == null || text.trim().isEmpty()) {
+                                showFloatingBubble("没听清，再说一遍吧", true);
+                                return;
+                            }
+                            showFloatingBubble("“" + text + "”", false);
+                            EllenConversationManager.get(PetOverlayService.this)
+                                    .sendUserMessage(text, "长按语音 · " + elapsedMs + "ms", true);
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            Log.w(TAG, error);
+                            showFloatingBubble(error, true);
+                        }
+                    });
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                Log.w(TAG, message);
+                mainHandler.post(() -> showFloatingBubble(message, true));
+            }
+        });
     }
 
     private boolean canShowPet() {
@@ -314,16 +502,98 @@ public final class PetOverlayService extends Service {
         }
 
         pet = new PetWebView(windowContext, this::rendererFailed, clipName -> {
-            if (voice != null && canShowPet() && !dragging && !pinching) {
+            if (voice != null && !dynamicSpeaking && canShowPet() && !dragging && !pinching) {
                 voice.react("idle." + clipName);
             }
         });
         pet.setOnTouchListener(this::moveOverlay);
         pet.setEnhancedRendering(preferences.getBoolean(ENHANCED_RENDERING, true));
+        pet.setMotion(activeMotion);
         pet.setPetPaused(!canShowPet());
         resizeOverlay();
         windows.addView(pet, params);
+        createFloatingBubble(windowContext, overlayType);
+        EllenConversationManager.get(this).addListener(overlayChatListener);
         pet.loadPet();
+    }
+
+    private void createFloatingBubble(Context windowContext, int overlayType) {
+        TextView tv = new TextView(windowContext);
+        tv.setBackgroundResource(R.drawable.bg_bubble_ellen);
+        tv.setTextColor(Color.parseColor("#FAF5F8"));
+        tv.setTextSize(12.5f);
+        tv.setMaxLines(4);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        int padH = Math.round(12 * density);
+        int padV = Math.round(7 * density);
+        tv.setPadding(padH, padV, padH, padV);
+        tv.setMaxWidth(Math.round(220 * density));
+        tv.setVisibility(View.GONE);
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.setFitInsetsTypes(safeInsetTypes());
+            lp.setFitInsetsIgnoringVisibility(true);
+        }
+        bubbleView = tv;
+        bubbleParams = lp;
+        positionFloatingBubble();
+        windows.addView(bubbleView, bubbleParams);
+    }
+
+    private void positionFloatingBubble() {
+        if (bubbleView == null || bubbleParams == null || params == null || windows == null) {
+            return;
+        }
+        Point space = usableArea();
+        int maxW = Math.round(220 * density);
+        int estH = Math.round(54 * density);
+        int bx = params.x + (params.width - maxW) / 2;
+        bx = Math.max(Math.round(8 * density), Math.min(Math.max(0, space.x - maxW - Math.round(8 * density)), bx));
+        int by = params.y - estH - Math.round(6 * density);
+        if (by < Math.round(8 * density)) {
+            by = Math.min(Math.max(0, space.y - estH), params.y + params.height + Math.round(6 * density));
+        }
+        bubbleParams.x = bx;
+        bubbleParams.y = by;
+        if (bubbleView.isAttachedToWindow()) {
+            try {
+                windows.updateViewLayout(bubbleView, bubbleParams);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    private void showFloatingBubble(String text, boolean autoHide) {
+        if (bubbleView == null || text == null || text.trim().isEmpty()) {
+            return;
+        }
+        mainHandler.removeCallbacks(hideBubbleRunnable);
+        bubbleView.setText(text.trim());
+        bubbleView.setVisibility(View.VISIBLE);
+        positionFloatingBubble();
+        if (autoHide) {
+            scheduleBubbleHide(BUBBLE_AUTO_HIDE_MS);
+        }
+    }
+
+    private void scheduleBubbleHide(long delayMs) {
+        mainHandler.removeCallbacks(hideBubbleRunnable);
+        mainHandler.postDelayed(hideBubbleRunnable, delayMs);
+    }
+
+    private void hideFloatingBubble() {
+        if (bubbleView != null) {
+            bubbleView.setVisibility(View.GONE);
+        }
     }
 
     private void resizeOverlay() {
@@ -445,6 +715,7 @@ public final class PetOverlayService extends Service {
             maxY = newMaxY;
             scale = (float) newHeight / Math.max(1, baseHeight);
             windows.updateViewLayout(pet, params);
+            positionFloatingBubble();
         }
     }
 
@@ -457,24 +728,35 @@ public final class PetOverlayService extends Service {
                 originWindowY = params.y;
                 dragging = false;
                 dragVoiceTriggered = false;
+                longPressTriggered = false;
                 pinching = false;
                 pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
                 pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+                mainHandler.removeCallbacks(longPressVoiceRunnable);
+                mainHandler.postDelayed(longPressVoiceRunnable, LONG_PRESS_VOICE_MS);
             }
             case MotionEvent.ACTION_POINTER_DOWN -> {
-                if (!pinching && event.getPointerCount() >= 2) {
+                mainHandler.removeCallbacks(longPressVoiceRunnable);
+                if (!pinching && !longPressTriggered && event.getPointerCount() >= 2) {
                     pet.setPetHeld(false);
                     dragVoiceTriggered = false;
                     beginPinch(event, 0, 1);
                 }
             }
             case MotionEvent.ACTION_MOVE -> {
+                if (longPressTriggered) {
+                    return true;
+                }
                 if (pinching && event.getPointerCount() >= 2) {
                     updatePinch(event);
                 } else if (!pinching && event.getPointerCount() == 1) {
                     int dx = Math.round(pointerRawX(event, 0) - originX);
                     int dy = Math.round(pointerRawY(event, 0) - originY);
-                    dragging = dragging || Math.hypot(dx, dy) > touchSlop;
+                    boolean movedPastSlop = Math.hypot(dx, dy) > touchSlop;
+                    if (movedPastSlop) {
+                        mainHandler.removeCallbacks(longPressVoiceRunnable);
+                    }
+                    dragging = dragging || movedPastSlop;
                     if (dragging) {
                         pet.setPetHeld(true);
                         if (!dragVoiceTriggered) {
@@ -486,6 +768,7 @@ public final class PetOverlayService extends Service {
                         params.x = Math.max(0, Math.min(maxX, originWindowX + dx));
                         params.y = Math.max(0, Math.min(maxY, originWindowY + dy));
                         windows.updateViewLayout(pet, params);
+                        positionFloatingBubble();
                     }
                 }
             }
@@ -534,8 +817,11 @@ public final class PetOverlayService extends Service {
                 }
             }
             case MotionEvent.ACTION_UP -> {
+                mainHandler.removeCallbacks(longPressVoiceRunnable);
                 pet.setPetHeld(false);
-                if (dragging || pinching) {
+                if (longPressTriggered) {
+                    // Long-press already started/stopped voice input; suppress tap reaction.
+                } else if (dragging || pinching) {
                     saveOverlayState();
                 } else {
                     view.performClick();
@@ -545,17 +831,20 @@ public final class PetOverlayService extends Service {
                 }
                 dragging = false;
                 dragVoiceTriggered = false;
+                longPressTriggered = false;
                 pinching = false;
                 pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
                 pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
             }
             case MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(longPressVoiceRunnable);
                 pet.setPetHeld(false);
                 if (dragging || pinching) {
                     saveOverlayState();
                 }
                 dragging = false;
                 dragVoiceTriggered = false;
+                longPressTriggered = false;
                 pinching = false;
                 pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
                 pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
@@ -586,6 +875,15 @@ public final class PetOverlayService extends Service {
     }
 
     private void closeOverlay() {
+        TextView oldBubble = bubbleView;
+        bubbleView = null;
+        bubbleParams = null;
+        if (oldBubble != null && oldBubble.getParent() != null && windows != null) {
+            try {
+                windows.removeViewImmediate(oldBubble);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
         PetWebView oldPet = pet;
         pet = null;
         if (oldPet != null) {

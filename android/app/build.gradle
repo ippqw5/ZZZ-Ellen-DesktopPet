@@ -3,6 +3,8 @@ plugins {
 }
 
 def rendererAssets = rootProject.file('renderer/build/assets')
+def sharedKnowledgeDir = rootProject.file('../knowledge')
+def generatedKnowledgeRoot = layout.buildDirectory.dir('generated/ellen-knowledge')
 def requiredPetAssets = [
     'index.html', 'renderer.js', 'School.glb', 'three-LICENSE.txt',
     'materials/face.png', 'materials/stockings.png', 'materials/metal.png', 'materials/lut.png',
@@ -19,8 +21,14 @@ android {
         applicationId 'io.github.zzzellen.desktop.pet'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 3
+        versionName '0.3.0'
+        base {
+            archivesName = "ZZZ-Ellen-DesktopPet-Android-v${versionName}"
+        }
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
     }
 
     compileOptions {
@@ -33,6 +41,21 @@ android {
     }
 
     sourceSets.main.assets.srcDir(rendererAssets)
+    sourceSets.main.assets.srcDir(generatedKnowledgeRoot)
+}
+
+dependencies {
+    implementation files('libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+}
+
+def syncSharedKnowledge = tasks.register('syncSharedKnowledge', Copy) {
+    from(sharedKnowledgeDir) {
+        include 'persona.zh-CN.txt'
+        include '*.md'
+        exclude 'README.md'
+    }
+    into(generatedKnowledgeRoot.map { it.dir('knowledge') })
 }
 
 def verifyPetAssets = tasks.register('verifyPetAssets') {
@@ -47,5 +70,5 @@ def verifyPetAssets = tasks.register('verifyPetAssets') {
 }
 
 tasks.named('preBuild') {
-    dependsOn(verifyPetAssets)
+    dependsOn(verifyPetAssets, syncSharedKnowledge)
 }
