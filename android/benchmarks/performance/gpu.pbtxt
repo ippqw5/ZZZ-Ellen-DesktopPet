@@ -1,0 +1,5 @@
+buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+duration_ms: 24000
+data_sources { config { name: "gpu.renderstages" } }
+data_sources { config { name: "gpu.counters" gpu_counter_config { counter_period_ns: 50000000 counter_ids: 1 counter_ids: 21 counter_ids: 104 counter_ids: 3 } } }
+data_sources { config { name: "android.surfaceflinger.frametimeline" } }

@@ -10,6 +10,65 @@ python -X utf8 android/benchmarks/performance/benchmark.py --output out/android-
 
 用 `--adb` 指定其他工作树的 `adb.exe`，用 `--serial` 选设备。`--suite render` 和 `--suite voice` 分别只测渲染和语音。默认每个场景重复三次，渲染每轮采样至少四秒，可用 `--repeats` 和 `--sample-ms` 调整。
 
+## 不限帧渲染
+
+默认渲染器限制为 30 FPS。独立渲染测试可以用 `--frame-cap 0` 取消应用限帧，按 WebView 动画回调绘制。指定其他帧率时可选 1–240 FPS。非默认设置会请求当前分辨率下的最高刷新率。
+
+```powershell
+python -X utf8 android/benchmarks/performance/benchmark.py --suite render --frame-cap 0 --output out/android-performance/uncapped.json --markdown out/android-performance/uncapped.md
+```
+
+WebView 支持 `EXT_disjoint_timer_query_webgl2` 时，报告会列出有效 GPU 计时样本的 P95。渲染循环 FPS 和系统实际呈现帧率分别测量。两台设备使用各自的屏幕密度，比较时请核对缓冲区尺寸。
+
+## GPU 负载
+
+已在 Redmi Note 12 Turbo 和 K100 Pro 上验证。需要可读取 KGSL `gpubusy` 的 Adreno 设备、调试 APK、ADB 和 Python。保持屏幕解锁，设为 120 Hz，关闭其他高负载应用。脚本会重启艾莲并打开独立测试页面。浮窗对照另见下一节。
+
+先打开 USB 调试和 GPU 调试层，授权电脑。下载 [AGI 3.3.3](https://github.com/google/agi/releases/tag/v3.3.3)，把解压目录和 Android SDK 的 platform-tools 加入 PATH。首次在设备上运行 AGI 验证以部署 `/data/local/tmp/agi_launch_producer`。验证可能重置 GPU 调试层，完成后检查并恢复原设置。无需手动录制系统追踪。
+
+```powershell
+adb devices -l
+$serial = Read-Host "输入设备序列号"
+python -m pip install perfetto==0.59.1
+gapit.exe validate_gpu_profiling -serial $serial
+python -X utf8 android/benchmarks/performance/gpu.py --serial $serial --output-dir "out/android-performance/$serial-$(Get-Date -Format yyyyMMdd-HHmmss)"
+```
+
+复测时保留设备上的采集服务文件即可跳过 AGI 验证。首次分析可能需要联网下载 Trace Processor。输出目录内的 `summary.json` 汇总三轮测试，每轮四个场景，每场景采样至少四秒。
+
+- 前两轮分别限制为 30 FPS 和不限帧。每 0.5 秒读取一次整机 GPU 忙碌时间与总时间，原始数据保存在 `kgsl-30.txt` 和 `kgsl-0.txt`。合并连续相同读数，跳过总时间为零的窗口，居中取 19 个有效窗口，偶数时偏后取。忙碌率为忙碌时间之和除以总时间。
+- 第三轮不限帧，按 [gpu.pbtxt](gpu.pbtxt) 录制 24 秒。对测试页面最后 19 秒的着色器和总线忙碌率分别取平均值。实际呈现 FPS 按 FrameTimeline 关联的显示帧去重，用帧间隔数除以首尾时间差。原始追踪和服务日志保存在 `gpu.perfetto-trace` 和 `producer.log`。
+- 各轮另存渲染 JSON 和 Markdown。GPU 计数器覆盖整机，两台设备均缺少可用的单帧 GPU 渲染阶段数据。其他 GPU 的计数器编号和名称可能不同。
+
+## 整机功耗
+
+[power.sh](power.sh) 在手机上等待电池进入放电状态，最长等待 15 分钟。脚本会停止艾莲、返回桌面，依次测量桌面空载、30 FPS 和不限帧。后两轮运行独立渲染页面的四个场景，每个场景 10 秒。请保持亮度和环境光稳定，屏幕超时设为至少 5 分钟，关闭其他高负载应用。每次运行会覆盖手机上同名的日志和 CSV。
+
+```powershell
+adb devices -l
+$serial = Read-Host "输入设备序列号"
+adb -s $serial push android/benchmarks/performance/power.sh /data/local/tmp/ellen-power.sh
+adb -s $serial shell 'cd /data/local/tmp; nohup setsid sh ellen-power.sh >ellen-power.log 2>&1 </dev/null &'
+adb -s $serial shell cat /data/local/tmp/ellen-power.log
+```
+
+看到 `waiting` 后拔掉 USB 线，保持解锁并静置 3 分钟，再接回电脑。确认日志末尾为 `done`，并检查两次启动都成功。
+
+```powershell
+adb -s $serial shell cat /data/local/tmp/ellen-power.log
+New-Item -ItemType Directory -Force out/android-performance | Out-Null
+adb -s $serial pull /data/local/tmp/ellen-power.csv out/android-performance/power.csv
+python -X utf8 android/benchmarks/performance/power.py out/android-performance/power.csv
+```
+
+每轮采样约 40 秒，约每秒读取一次电流（µA）和电压（mV），将乘积的均值取绝对值再除以 10⁹ 得到瓦数。该估算受电池计量芯片的更新周期影响。相对桌面的增量包含屏幕内容、刷新率和系统合成等变化，无法单独归因于 GPU。
+
+K100 Pro 上普通的 `cmd battery get current_now` 可能整轮返回缓存值。采样脚本用 `cmd battery get -f current_now` 强制刷新，再读取电压。某轮电流完全不变时，分析脚本会拒绝输出功耗。
+
+也可在同一 Wi-Fi 下使用 [Android 无线调试](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)。先在开发者选项中打开「无线调试」，选择「使用配对码配对设备」，运行 `adb pair IP:配对端口` 并按提示输入配对码。若没有自动连接，运行 `adb connect IP:连接端口`，连接端口从无线调试主页读取。用 `adb devices -l` 确认无线设备序列号。纯电池供电时，启动脚本后直接进入测试，采样期间保持手机静置，结束后通过无线连接拉取结果。
+
+Redmi Note 12 Turbo（Android 13）不支持上述强制刷新命令，脚本通过 `batteryproperties` 读取瞬时电流，电压沿用 `dumpsys battery` 最近一次更新值。该分支依赖 Android 13 的 Binder 返回格式。分析结果同时列出均值和中位数，便于判断短时尖峰对均值的影响。
+
 ## 浮窗与主页面开关对照
 
 已给艾莲悬浮窗权限的设备可以运行以下命令。对照只有两个场景。先在真实的 App 主页面上测浮窗，再关闭主页面，回到桌面测同一个浮窗。两组使用相同的浮窗尺寸、渲染模式、语音输入和已加载的模型。这个套件保留已运行的浮窗，测试结束后浮窗继续显示。
@@ -42,7 +101,7 @@ python -X utf8 android/benchmarks/performance/benchmark.py --suite overlay --oll
 
 「说完」取录音器最后一个超过 VAD 阈值的帧。首音以 `AudioTrack` 首次成功写入计时，播完以 `AudioTrack` 播放头到达缓冲末尾计时，包含引擎补的约 125 ms 尾部静音。LLM、TTS 和播放可以重叠，端到端耗时单独计时。渲染表的 TTS 并发场景使用固定台词，与对话阶段分开采样。
 
-实测见 [Redmi Turbo 真机实测](results/redmi-turbo.md)。
+实测见 [Redmi Note 12 Turbo 真机实测](results/redmi-note-12-turbo.md) 和 [Redmi K100 Pro 真机实测](results/redmi-k100-pro.md)。
 
 ## 测量内容
 

@@ -14,7 +14,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { loadOutfitShading } from './school-shading.js';
 import { createSpringBones } from './spring-bones.js';
 
-const frameInterval = 1000 / 30;
+let frameInterval = 1000 / 30;
 const springStep = 1 / 60;
 const idleSlotSeconds = 30;
 const idleBlendSeconds = 1;
@@ -56,6 +56,7 @@ let cameraPitch = 0;
 let appliedPickupWeight = -1;
 let frameRequest = 0;
 let frameObserver = null;
+let beforeRenderHook = null;
 let firstFrameMs = null;
 let lastFrame;
 let nextFrameAt;
@@ -123,8 +124,14 @@ window.ellenPet = {
   firstFrameMs() {
     return firstFrameMs;
   },
-  setFrameObserver(observer) {
+  setFrameObserver(observer, beforeRender = null) {
     frameObserver = observer;
+    beforeRenderHook = observer ? beforeRender : null;
+  },
+  // Debug benchmarks may lift the 30 FPS cap; 0 renders on every display refresh.
+  setFrameRateCap(fps) {
+    frameInterval = fps > 0 ? 1000 / fps : 0;
+    nextFrameAt = 0;
   },
   setPaused(paused) {
     nativePaused = paused;
@@ -549,6 +556,7 @@ function tick(now) {
       }
     }
 
+    beforeRenderHook?.();
     render();
     if (firstFrameMs === null) firstFrameMs = performance.now();
     observer?.(now, performance.now() - frameStartedMs);

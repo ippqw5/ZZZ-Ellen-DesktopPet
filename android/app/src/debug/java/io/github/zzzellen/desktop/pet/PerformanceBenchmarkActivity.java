@@ -2,6 +2,7 @@ package io.github.zzzellen.desktop.pet;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -19,6 +20,7 @@ public final class PerformanceBenchmarkActivity extends Activity {
         setContentView(container);
         String suite = getIntent().getStringExtra("suite");
         if ("voice".equals(suite) || "overlay".equals(suite)) return;
+        if (getIntent().getIntExtra("frame_cap", 30) != 30) requestHighestRefreshRate();
         pet = new PetWebView(this, () -> rendererFailed = true, null);
         pet.setMotion("campus");
         container.addView(pet, new FrameLayout.LayoutParams(0, 0, Gravity.CENTER));
@@ -33,6 +35,22 @@ public final class PerformanceBenchmarkActivity extends Activity {
             benchmarkStarted = true;
             new Thread(new PerformanceBenchmark(this), "ellen-performance").start();
         }
+    }
+
+    private void requestHighestRefreshRate() {
+        Display display = getWindowManager().getDefaultDisplay();
+        Display.Mode current = display.getMode();
+        Display.Mode best = current;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                    && mode.getRefreshRate() > best.getRefreshRate()) {
+                best = mode;
+            }
+        }
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.preferredDisplayModeId = best.getModeId();
+        getWindow().setAttributes(attributes);
     }
 
     void setPetScale(int scale) {

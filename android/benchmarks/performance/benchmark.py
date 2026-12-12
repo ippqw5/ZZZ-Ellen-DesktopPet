@@ -28,14 +28,18 @@ def median(runs, key):
     return statistics.median(run[key] for run in runs)
 
 
-def render_row(label, runs):
+def render_row(label, runs, gpu=False):
     interval = statistics.median(run["interval_ms"]["p95"] for run in runs)
     cpu = statistics.median(run["cpu_frame_ms"]["p95"] for run in runs)
     long_frames = sum(run["intervals_over_50ms"] for run in runs)
     intervals = sum(run["frames"] - 1 for run in runs)
     first = runs[0]
-    return (f"| {label} | {first['width_px']}×{first['height_px']} | {median(runs, 'fps'):.1f} "
-            f"| {interval:.1f} ms | {cpu:.2f} ms | {long_frames}/{intervals} |")
+    row = (f"| {label} | {first['width_px']}×{first['height_px']} | {median(runs, 'fps'):.1f} "
+           f"| {interval:.1f} ms | {cpu:.2f} ms |")
+    if gpu:
+        timed = [run["gpu_frame_ms"] for run in runs if run.get("gpu_frame_ms")]
+        row += f" {statistics.median(t['p95'] for t in timed):.2f} ms |" if timed else " — |"
+    return row + f" {long_frames}/{intervals} |"
 
 
 def tts_row(label, runs):
@@ -147,16 +151,24 @@ def markdown(report):
         lines += ["", "首段文字和总耗时由 App 的流式客户端计时。token/s 由 Ollama 的生成 token 数除以生成耗时计算。"]
     render = report.get("render")
     if render:
+        cap = render.get("frame_cap", 30)
+        runs = [run for key in RENDER_SCENARIOS for run in render[key]]
+        gpu = any(run.get("gpu_frame_ms") for run in runs)
+        timer = next((run["gpu_timer"] for run in runs if run.get("gpu_timer")), None)
         lines += ["", "## 渲染", "",
-                  f"WebView {render['webview_version']} · 屏幕 {render['display_refresh_hz']:.0f} Hz · 首个动画帧 {render['first_frame_ms']:.0f} ms",
-                  f"每轮采样至少 {report['render_sample_ms'] / 1000:.1f} 秒，表格取各轮中位数，长间隔为合计。", "",
-                  "| 场景 | 缓冲区 | FPS | 帧间隔 P95 | CPU 帧耗时 P95 | 超过 50 ms 的间隔 |",
-                  "| --- | --- | ---: | ---: | ---: | ---: |"]
-        lines.extend(render_row(label, render[key]) for key, label in RENDER_SCENARIOS.items())
+                  f"WebView {render['webview_version']} · 屏幕 {render['display_refresh_hz']:.0f} Hz · 首个动画帧 {render['first_frame_ms']:.0f} ms"
+                  f" · 帧率上限 {'不限（每次屏幕刷新渲染）' if cap == 0 else f'{cap} FPS'}",
+                  f"每轮采样至少 {report['render_sample_ms'] / 1000:.1f} 秒，表格取各轮中位数，长间隔为合计。"
+                  + ("" if timer else " WebView 未提供 GPU 计时扩展。"), "",
+                  "| 场景 | 缓冲区 | FPS | 帧间隔 P95 | CPU 帧耗时 P95 |" + (" GPU 帧耗时 P95 |" if gpu else "")
+                  + " 超过 50 ms 的间隔 |",
+                  "| --- | --- | ---: | ---: | ---: |" + (" ---: |" if gpu else "") + " ---: |"]
+        lines.extend(render_row(label, render[key], gpu) for key, label in RENDER_SCENARIOS.items())
         combined = report.get("enhanced_render_during_tts")
         if combined:
-            lines.append(render_row("增强待机 1× + 均衡 TTS（1 轮）", [combined["render"]]))
-        lines += ["", "FPS 和帧间隔来自 WebView 动画回调。CPU 帧耗时包含动画更新、弹簧骨骼和 WebGL 命令提交。",
+            lines.append(render_row("增强待机 1× + 均衡 TTS（1 轮）", [combined["render"]], gpu))
+        lines += ["", "FPS 和帧间隔来自 WebView 动画回调。CPU 帧耗时包含动画更新、弹簧骨骼和 WebGL 命令提交。"
+                  + ("GPU 帧耗时由 `EXT_disjoint_timer_query_webgl2` 包住一帧的绘制命令测得。" if gpu else ""),
                   f"渲染后 App 主进程 PSS 为 {render['app_pss_kb'] / 1024:.1f} MiB。"]
     voice = report.get("voice")
     if voice:
@@ -182,6 +194,8 @@ def main():
     parser.add_argument("--suite", choices=("all", "render", "voice", "overlay"), default="all")
     parser.add_argument("--sample-ms", type=int, default=4000, help="Render sample length per run (1000–30000 ms)")
     parser.add_argument("--repeats", type=int, default=3, help="Warm runs per scenario (1–10)")
+    parser.add_argument("--frame-cap", type=int, default=30,
+                        help="Render suite FPS cap (0 renders on every display refresh, default 30)")
     parser.add_argument("--ollama-model", help="Also measure this installed model in the overlay suite")
     parser.add_argument("--voice-chat", action="store_true", help="Compare acoustic voice chat with the saved DeepSeek preset and Ollama")
     parser.add_argument("--output", type=Path, required=True, help="Raw JSON report")
@@ -193,6 +207,8 @@ def main():
         parser.error("ollama-model requires --suite overlay and an installed model name")
     if opts.voice_chat and not opts.ollama_model:
         parser.error("voice-chat requires --suite overlay and --ollama-model")
+    if opts.frame_cap != 30 and (opts.suite != "render" or not 0 <= opts.frame_cap <= 240):
+        parser.error("frame-cap requires --suite render and must be 0–240")
     if opts.markdown and opts.output.resolve() == opts.markdown.resolve():
         parser.error("output and markdown must use different paths")
     adb = [opts.adb, "-s", opts.serial] if opts.serial else [opts.adb]
@@ -200,7 +216,9 @@ def main():
     # Start the benchmark visibly via ADB, including on devices that suppress background Activity launches.
     seconds = 180 + opts.repeats * (60 + 4 * (opts.sample_ms + 900) // 1000)
     extras = [] if opts.ollama_model is None else ["--es", "ollama_model", opts.ollama_model.strip()]
-    if extras and not opts.voice_chat:
+    if opts.frame_cap != 30:
+        extras += ["--ei", "frame_cap", str(opts.frame_cap)]
+    if extras and opts.ollama_model and not opts.voice_chat:
         seconds += 90 * (1 + 2 * opts.repeats)
     if opts.voice_chat:
         extras += ["--ez", "voice_chat", "true"]

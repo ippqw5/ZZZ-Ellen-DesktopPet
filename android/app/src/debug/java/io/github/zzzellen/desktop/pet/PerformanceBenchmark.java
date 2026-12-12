@@ -71,6 +71,10 @@ final class PerformanceBenchmark implements Runnable {
             int repeats = boundedInt("repeats", 3, 1, 10);
             String ollamaModel = arguments.getStringExtra("ollama_model");
             boolean voiceChat = arguments.getBooleanExtra("voice_chat", false);
+            int frameCap = boundedInt("frame_cap", 30, 0, 240);
+            if (frameCap != 30 && !suite.equals("render")) {
+                throw new IllegalArgumentException("frame_cap requires the render suite");
+            }
             if (ollamaModel != null && !suite.equals("overlay")) {
                 throw new IllegalArgumentException("Ollama comparison requires the overlay suite");
             }
@@ -94,7 +98,7 @@ final class PerformanceBenchmark implements Runnable {
                 runOverlayComparison(report, sampleMs, repeats, ollamaModel, voiceChat);
             } else {
                 renderer = activity.pet;
-                if (!suite.equals("voice")) runRender(report, sampleMs, repeats);
+                if (!suite.equals("voice")) runRender(report, sampleMs, repeats, frameCap);
                 if (!suite.equals("render")) runVoice(report, repeats);
                 if (suite.equals("all")) {
                     configureRender(true, false, 1);
@@ -154,13 +158,20 @@ final class PerformanceBenchmark implements Runnable {
                 .put("display_refresh_hz", activity.getWindowManager().getDefaultDisplay().getRefreshRate());
     }
 
-    private void runRender(JSONObject report, int sampleMs, int repeats) throws Exception {
+    private void runRender(JSONObject report, int sampleMs, int repeats, int frameCap) throws Exception {
         JSONObject render = prepareRenderer();
         report.put("render", render);
-        render.put("standard_idle_1x", renderScenario(false, false, 1, sampleMs, repeats));
-        render.put("enhanced_idle_1x", renderScenario(true, false, 1, sampleMs, repeats));
-        render.put("enhanced_held_1x", renderScenario(true, true, 1, sampleMs, repeats));
-        render.put("enhanced_idle_2x", renderScenario(true, false, 2, sampleMs, repeats));
+        render.put("frame_cap", frameCap);
+        evaluate("window.ellenPet.setFrameRateCap(" + frameCap + ")");
+        try {
+            render.put("standard_idle_1x", renderScenario(false, false, 1, sampleMs, repeats));
+            render.put("enhanced_idle_1x", renderScenario(true, false, 1, sampleMs, repeats));
+            render.put("enhanced_held_1x", renderScenario(true, true, 1, sampleMs, repeats));
+            render.put("enhanced_idle_2x", renderScenario(true, false, 2, sampleMs, repeats));
+            render.put("display_refresh_hz_after", activity.getWindowManager().getDefaultDisplay().getRefreshRate());
+        } finally {
+            evaluate("window.ellenPet.setFrameRateCap(30)");
+        }
         render.put("app_pss_kb", Debug.getPss());
     }
 
