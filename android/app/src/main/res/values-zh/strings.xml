@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">艾莲桌宠</string>
+    <string name="title">艾莲</string>
+    <string name="subtitle">3D 桌宠</string>
+    <string name="instructions">轻触艾莲可触发语音，单指拖动可拎起，双指捏合可放大或缩小。</string>
+    <string name="voice_enabled">事件语音</string>
+    <string name="render_mode">渲染效果</string>
+    <string name="render_standard">普通</string>
+    <string name="render_enhanced">增强</string>
+    <string name="permission_needed">请允许艾莲显示在其他应用上层。</string>
+    <string name="pet_hidden">艾莲已隐藏。</string>
+    <string name="pet_visible">艾莲已显示在屏幕上。</string>
+    <string name="overlay_failed">无法打开桌宠悬浮窗。</string>
+    <string name="renderer_failed">3D 视图已停止。轻触「显示艾莲」即可重新打开。</string>
+    <string name="allow_overlay">允许悬浮窗</string>
+    <string name="show_pet">显示艾莲</string>
+    <string name="hide_pet">隐藏艾莲</string>
+    <string name="notification_channel">桌宠</string>
+    <string name="notification_title">艾莲正在运行</string>
+    <string name="notification_text">轻触打开桌宠控制界面。</string>
+</resources>

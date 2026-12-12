@@ -1,0 +1,598 @@
+package io.github.zzzellen.desktop.pet;
+
+import android.app.AppOpsManager;
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.graphics.Insets;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
+
+public final class PetOverlayService extends Service {
+    private static final String STOP = "io.github.zzzellen.desktop.pet.STOP";
+    private static final String CHANNEL_ID = "pet_overlay";
+    private static final int NOTIFICATION_ID = 1;
+    private static final String POSITION_X = "position_x";
+    private static final String POSITION_Y = "position_y";
+    private static final String SCALE = "scale";
+    static final String PREFS_NAME = "overlay";
+    static final String VOICE_ENABLED = "voice_enabled";
+    static final String ENHANCED_RENDERING = "enhanced_rendering";
+    private static final float BASE_HEIGHT_DP = 240f;
+    private static final float ASPECT = 0.6f;
+    private static final float MIN_SCALE = 0.55f;
+    private static final float MAX_SCALE = 2.0f;
+    private static final float MAX_HEIGHT_FRACTION = 0.85f;
+    private static final float MAX_WIDTH_FRACTION = 0.95f;
+    private static final String TAG = "EllenOverlay";
+
+    private static int status = R.string.pet_hidden;
+    private static Runnable statusObserver;
+    private static PetOverlayService activeInstance;
+
+    private SharedPreferences preferences;
+    private AppOpsManager appOps;
+    private KeyguardManager keyguard;
+    private PowerManager power;
+    private WindowManager windows;
+    private WindowManager.LayoutParams params;
+    private PetWebView pet;
+    private PetVoicePlayer voice;
+    private boolean dragVoiceTriggered;
+    private int maxX;
+    private int maxY;
+    private int baseHeight;
+    private int touchSlop;
+    private float density;
+    private float scale = 1.0f;
+    private float originX;
+    private float originY;
+    private int originWindowX;
+    private int originWindowY;
+    private boolean dragging;
+    private boolean pinching;
+    private int pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
+    private int pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+    private float pinchStartSpan;
+    private float pinchStartScale;
+    private float pinchStartMidX;
+    private float pinchStartMidY;
+    private float pinchStartCenterX;
+    private float pinchStartCenterY;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AppOpsManager.OnOpChangedListener overlayPermissionWatcher =
+            (op, packageName) -> mainHandler.post(() -> {
+                if (!Settings.canDrawOverlays(this)) {
+                    stopSelf();
+                }
+            });
+
+    private final BroadcastReceiver screenStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (pet != null) {
+                boolean paused = Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) || !canShowPet();
+                pet.setPetPaused(paused);
+                if (paused && voice != null) {
+                    voice.stop();
+                }
+            }
+        }
+    };
+
+    static boolean isVoiceEnabled(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(VOICE_ENABLED, true);
+    }
+
+    static void setVoiceEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(VOICE_ENABLED, enabled)
+                .apply();
+        PetOverlayService instance = activeInstance;
+        if (instance != null && instance.voice != null) {
+            instance.voice.setEnabled(enabled);
+        }
+    }
+
+    static boolean isEnhancedRendering(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(ENHANCED_RENDERING, true);
+    }
+
+    static void setEnhancedRendering(Context context, boolean enhanced) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(ENHANCED_RENDERING, enhanced)
+                .apply();
+        PetOverlayService instance = activeInstance;
+        if (instance != null && instance.pet != null) {
+            instance.pet.setEnhancedRendering(enhanced);
+        }
+    }
+
+    static int status() {
+        return status;
+    }
+
+    static boolean isShowing() {
+        return status == R.string.pet_visible;
+    }
+
+    static void observeStatus(Runnable observer) {
+        statusObserver = observer;
+    }
+
+    static void removeStatusObserver(Runnable observer) {
+        if (statusObserver == observer) {
+            statusObserver = null;
+        }
+    }
+
+    private static void updateStatus(int message) {
+        status = message;
+        if (statusObserver != null) {
+            statusObserver.run();
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        activeInstance = this;
+        preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        voice = new PetVoicePlayer(this,
+                voiceId -> {
+                    if (pet != null) {
+                        pet.startLipSync(voiceId);
+                    }
+                },
+                () -> {
+                    if (pet != null) {
+                        pet.stopLipSync();
+                    }
+                });
+        voice.setEnabled(preferences.getBoolean(VOICE_ENABLED, true));
+        keyguard = getSystemService(KeyguardManager.class);
+        power = getSystemService(PowerManager.class);
+        appOps = getSystemService(AppOpsManager.class);
+        appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, getPackageName(),
+                overlayPermissionWatcher);
+
+        IntentFilter screenEvents = new IntentFilter();
+        screenEvents.addAction(Intent.ACTION_SCREEN_OFF);
+        screenEvents.addAction(Intent.ACTION_SCREEN_ON);
+        screenEvents.addAction(Intent.ACTION_USER_PRESENT);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenStateReceiver, screenEvents, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(screenStateReceiver, screenEvents);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        Notification notification = createNotification();
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf();
+        } else if (pet == null) {
+            try {
+                openOverlay();
+                updateStatus(R.string.pet_visible);
+            } catch (RuntimeException openFailed) {
+                Log.e(TAG, "Cannot open the pet overlay", openFailed);
+                updateStatus(R.string.overlay_failed);
+                stopSelf();
+            }
+        }
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (pet != null) {
+            pet.post(() -> {
+                if (pet != null) {
+                    resizeOverlay();
+                    windows.updateViewLayout(pet, params);
+                }
+            });
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        unregisterReceiver(screenStateReceiver);
+        appOps.stopWatchingMode(overlayPermissionWatcher);
+        mainHandler.removeCallbacksAndMessages(null);
+        if (voice != null) {
+            voice.stop();
+            voice = null;
+        }
+        closeOverlay();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        if (isShowing()) {
+            updateStatus(R.string.pet_hidden);
+        }
+        super.onDestroy();
+    }
+
+    private Notification createNotification() {
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+                getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+
+        Intent controls = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent openControls = PendingIntent.getActivity(this, 0, controls, PendingIntent.FLAG_IMMUTABLE);
+        Intent stop = new Intent(this, PetOverlayService.class).setAction(STOP);
+        PendingIntent stopOverlay = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
+
+        return new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_pet)
+                .setContentTitle(getString(R.string.notification_title))
+                .setContentText(getString(R.string.notification_text))
+                .setContentIntent(openControls)
+                .addAction(new Notification.Action.Builder(
+                        null, getString(R.string.hide_pet), stopOverlay).build())
+                .setOngoing(true)
+                .setShowWhen(false)
+                .build();
+    }
+
+    private boolean canShowPet() {
+        return power.isInteractive() && !keyguard.isKeyguardLocked();
+    }
+
+    private void openOverlay() {
+        Display display = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        Context windowContext = createDisplayContext(display);
+        int overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+        if (Build.VERSION.SDK_INT >= 30) {
+            windowContext = windowContext.createWindowContext(overlayType, null);
+        }
+        windows = windowContext.getSystemService(WindowManager.class);
+        density = windowContext.getResources().getDisplayMetrics().density;
+        touchSlop = ViewConfiguration.get(windowContext).getScaledTouchSlop();
+
+        params = new WindowManager.LayoutParams(overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 30) {
+            params.setFitInsetsTypes(safeInsetTypes());
+            params.setFitInsetsIgnoringVisibility(true);
+        }
+
+        pet = new PetWebView(windowContext, this::rendererFailed, clipName -> {
+            if (voice != null && canShowPet() && !dragging && !pinching) {
+                voice.react("idle." + clipName);
+            }
+        });
+        pet.setOnTouchListener(this::moveOverlay);
+        pet.setEnhancedRendering(preferences.getBoolean(ENHANCED_RENDERING, true));
+        pet.setPetPaused(!canShowPet());
+        resizeOverlay();
+        windows.addView(pet, params);
+        pet.loadPet();
+    }
+
+    private void resizeOverlay() {
+        Point space = usableArea();
+        density = pet.getResources().getDisplayMetrics().density;
+        int defaultHeight = Math.min(Math.round(BASE_HEIGHT_DP * density), space.y / 2);
+        baseHeight = Math.max(1, Math.min(defaultHeight, Math.round(space.x / ASPECT)));
+        scale = clampScale(preferences.getFloat(SCALE, 1.0f));
+        params.height = heightForScale(scale, space);
+        params.width = Math.max(1, Math.round(params.height * ASPECT));
+        scale = (float) params.height / baseHeight;
+        maxX = Math.max(0, space.x - params.width);
+        maxY = Math.max(0, space.y - params.height);
+        params.x = Math.round(maxX * preferences.getFloat(POSITION_X, .95f));
+        params.y = Math.round(maxY * preferences.getFloat(POSITION_Y, .9f));
+    }
+
+    private float clampScale(float value) {
+        if (Float.isNaN(value) || Float.isInfinite(value)) {
+            return 1.0f;
+        }
+        return Math.max(MIN_SCALE, Math.min(MAX_SCALE, value));
+    }
+
+    private int heightForScale(float targetScale, Point space) {
+        int minHeight = Math.max(1, Math.round(baseHeight * MIN_SCALE));
+        int maxByScreen = Math.min(
+                Math.round(space.y * MAX_HEIGHT_FRACTION),
+                Math.round(space.x * MAX_WIDTH_FRACTION / ASPECT));
+        int maxHeight = Math.max(minHeight, Math.min(Math.round(baseHeight * MAX_SCALE), maxByScreen));
+        int desired = Math.round(baseHeight * clampScale(targetScale));
+        return Math.max(minHeight, Math.min(maxHeight, desired));
+    }
+
+    private Point usableArea() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowMetrics metrics = windows.getCurrentWindowMetrics();
+            Insets safe = metrics.getWindowInsets().getInsetsIgnoringVisibility(safeInsetTypes());
+            return new Point(metrics.getBounds().width() - safe.left - safe.right,
+                    metrics.getBounds().height() - safe.top - safe.bottom);
+        }
+
+        Point size = new Point();
+        windows.getDefaultDisplay().getSize(size);
+        return size;
+    }
+
+    private static int safeInsetTypes() {
+        return WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+    }
+
+    private static float pointerRawX(MotionEvent event, int index) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            return event.getRawX(index);
+        }
+        return event.getRawX() + event.getX(index) - event.getX(0);
+    }
+
+    private static float pointerRawY(MotionEvent event, int index) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            return event.getRawY(index);
+        }
+        return event.getRawY() + event.getY(index) - event.getY(0);
+    }
+
+    private void beginPinch(MotionEvent event, int index0, int index1) {
+        float x0 = pointerRawX(event, index0);
+        float y0 = pointerRawY(event, index0);
+        float x1 = pointerRawX(event, index1);
+        float y1 = pointerRawY(event, index1);
+        pinchPointer0 = event.getPointerId(index0);
+        pinchPointer1 = event.getPointerId(index1);
+        pinchStartSpan = Math.max((float) Math.hypot(x1 - x0, y1 - y0), 24f * density);
+        pinchStartScale = scale;
+        pinchStartMidX = (x0 + x1) * 0.5f;
+        pinchStartMidY = (y0 + y1) * 0.5f;
+        pinchStartCenterX = params.x + params.width * 0.5f;
+        pinchStartCenterY = params.y + params.height * 0.5f;
+        pinching = true;
+        dragging = true;
+    }
+
+    private void updatePinch(MotionEvent event) {
+        int i0 = event.findPointerIndex(pinchPointer0);
+        int i1 = event.findPointerIndex(pinchPointer1);
+        if (i0 < 0 || i1 < 0) {
+            if (event.getPointerCount() >= 2) {
+                beginPinch(event, 0, 1);
+            }
+            return;
+        }
+
+        float x0 = pointerRawX(event, i0);
+        float y0 = pointerRawY(event, i0);
+        float x1 = pointerRawX(event, i1);
+        float y1 = pointerRawY(event, i1);
+        float span = (float) Math.hypot(x1 - x0, y1 - y0);
+        float midX = (x0 + x1) * 0.5f;
+        float midY = (y0 + y1) * 0.5f;
+
+        Point space = usableArea();
+        float targetScale = clampScale(pinchStartScale * (span / pinchStartSpan));
+        int newHeight = heightForScale(targetScale, space);
+        int newWidth = Math.max(1, Math.round(newHeight * ASPECT));
+        int newMaxX = Math.max(0, space.x - newWidth);
+        int newMaxY = Math.max(0, space.y - newHeight);
+        float centerX = pinchStartCenterX + (midX - pinchStartMidX);
+        float centerY = pinchStartCenterY + (midY - pinchStartMidY);
+        int newX = Math.max(0, Math.min(newMaxX, Math.round(centerX - newWidth * 0.5f)));
+        int newY = Math.max(0, Math.min(newMaxY, Math.round(centerY - newHeight * 0.5f)));
+
+        if (newWidth != params.width || newHeight != params.height
+                || newX != params.x || newY != params.y) {
+            params.width = newWidth;
+            params.height = newHeight;
+            params.x = newX;
+            params.y = newY;
+            maxX = newMaxX;
+            maxY = newMaxY;
+            scale = (float) newHeight / Math.max(1, baseHeight);
+            windows.updateViewLayout(pet, params);
+        }
+    }
+
+    private boolean moveOverlay(View view, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN -> {
+                originX = pointerRawX(event, 0);
+                originY = pointerRawY(event, 0);
+                originWindowX = params.x;
+                originWindowY = params.y;
+                dragging = false;
+                dragVoiceTriggered = false;
+                pinching = false;
+                pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
+                pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+            }
+            case MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!pinching && event.getPointerCount() >= 2) {
+                    pet.setPetHeld(false);
+                    dragVoiceTriggered = false;
+                    beginPinch(event, 0, 1);
+                }
+            }
+            case MotionEvent.ACTION_MOVE -> {
+                if (pinching && event.getPointerCount() >= 2) {
+                    updatePinch(event);
+                } else if (!pinching && event.getPointerCount() == 1) {
+                    int dx = Math.round(pointerRawX(event, 0) - originX);
+                    int dy = Math.round(pointerRawY(event, 0) - originY);
+                    dragging = dragging || Math.hypot(dx, dy) > touchSlop;
+                    if (dragging) {
+                        pet.setPetHeld(true);
+                        if (!dragVoiceTriggered) {
+                            dragVoiceTriggered = true;
+                            if (voice != null) {
+                                voice.react("drag");
+                            }
+                        }
+                        params.x = Math.max(0, Math.min(maxX, originWindowX + dx));
+                        params.y = Math.max(0, Math.min(maxY, originWindowY + dy));
+                        windows.updateViewLayout(pet, params);
+                    }
+                }
+            }
+            case MotionEvent.ACTION_POINTER_UP -> {
+                int liftedIndex = event.getActionIndex();
+                int remaining = event.getPointerCount() - 1;
+                if (pinching) {
+                    if (remaining < 2) {
+                        int next = liftedIndex == 0 ? 1 : 0;
+                        pinching = false;
+                        pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
+                        pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+                        originX = pointerRawX(event, next);
+                        originY = pointerRawY(event, next);
+                        originWindowX = params.x;
+                        originWindowY = params.y;
+                        saveOverlayState();
+                    } else {
+                        int liftedId = event.getPointerId(liftedIndex);
+                        if (liftedId == pinchPointer0 || liftedId == pinchPointer1) {
+                            int first = -1;
+                            int second = -1;
+                            for (int i = 0; i < event.getPointerCount(); i++) {
+                                if (i == liftedIndex) {
+                                    continue;
+                                }
+                                if (first < 0) {
+                                    first = i;
+                                } else {
+                                    second = i;
+                                    break;
+                                }
+                            }
+                            if (first >= 0 && second >= 0) {
+                                beginPinch(event, first, second);
+                            }
+                        }
+                    }
+                } else {
+                    // Rebase to the remaining finger before accepting another move.
+                    int next = liftedIndex == 0 ? 1 : 0;
+                    originX = pointerRawX(event, next);
+                    originY = pointerRawY(event, next);
+                    originWindowX = params.x;
+                    originWindowY = params.y;
+                }
+            }
+            case MotionEvent.ACTION_UP -> {
+                pet.setPetHeld(false);
+                if (dragging || pinching) {
+                    saveOverlayState();
+                } else {
+                    view.performClick();
+                    if (voice != null) {
+                        voice.react("head");
+                    }
+                }
+                dragging = false;
+                dragVoiceTriggered = false;
+                pinching = false;
+                pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
+                pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+            }
+            case MotionEvent.ACTION_CANCEL -> {
+                pet.setPetHeld(false);
+                if (dragging || pinching) {
+                    saveOverlayState();
+                }
+                dragging = false;
+                dragVoiceTriggered = false;
+                pinching = false;
+                pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
+                pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+            }
+            default -> { }
+        }
+        return true;
+    }
+
+    private void saveOverlayState() {
+        SharedPreferences.Editor editor = preferences.edit();
+        if (maxX > 0) {
+            editor.putFloat(POSITION_X, (float) params.x / maxX);
+        }
+        if (maxY > 0) {
+            editor.putFloat(POSITION_Y, (float) params.y / maxY);
+        }
+        editor.putFloat(SCALE, scale);
+        editor.apply();
+    }
+
+    private void rendererFailed() {
+        if (pet != null) {
+            closeOverlay();
+            updateStatus(R.string.renderer_failed);
+            stopSelf();
+        }
+    }
+
+    private void closeOverlay() {
+        PetWebView oldPet = pet;
+        pet = null;
+        if (oldPet != null) {
+            if (oldPet.getParent() != null) {
+                windows.removeViewImmediate(oldPet);
+            }
+            oldPet.destroy();
+        }
+    }
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ellen Desktop Pet</string>
+    <string name="title">Ellen</string>
+    <string name="subtitle">3D Desktop Pet</string>
+    <string name="instructions">Tap Ellen to hear her, drag to lift, or pinch with two fingers to resize.</string>
+    <string name="voice_enabled">Event voices</string>
+    <string name="render_mode">Rendering mode</string>
+    <string name="render_standard">Standard</string>
+    <string name="render_enhanced">Enhanced</string>
+    <string name="permission_needed">Allow Ellen to display over other apps.</string>
+    <string name="pet_hidden">Ellen is hidden.</string>
+    <string name="pet_visible">Ellen is on screen.</string>
+    <string name="overlay_failed">Couldn’t open the pet overlay.</string>
+    <string name="renderer_failed">Ellen’s 3D view stopped. Tap Show Ellen to reopen it.</string>
+    <string name="allow_overlay">Allow overlay</string>
+    <string name="show_pet">Show Ellen</string>
+    <string name="hide_pet">Hide Ellen</string>
+    <string name="notification_channel">Desktop pet</string>
+    <string name="notification_title">Ellen is running</string>
+    <string name="notification_text">Tap to open pet controls.</string>
+</resources>

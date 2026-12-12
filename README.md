@@ -13,7 +13,7 @@
 ![Voice](https://img.shields.io/badge/Voice-faster--whisper%20%C2%B7%20GPT--SoVITS-8b5cf6?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--3.0-22c55e?style=flat-square)
 
-[快速开始](#快速开始免编译) · [动态效果](#动态效果) · [主要特性](#主要特性) · [架构概览](#架构概览) · [桌面操作](#桌面操作与配置) · [Agent 与语音](#通用-agent-文字语音与活动) · [构建与运行](#构建与运行)
+[快速开始](#快速开始免编译) · [动态效果](#动态效果) · [主要特性](#主要特性) · [架构概览](#架构概览) · [桌面操作](#桌面操作与配置) · [Agent 与语音](#通用-agent-文字语音与活动) · [Android 版](#android-版) · [构建与运行](#构建与运行)
 
 <br />
 
@@ -278,6 +278,14 @@ python -m pip install -r tools/requirements-stt-cuda.txt
 ```
 
 可在用户配置目录的 `chat/stt.json` 中配置 `model`（默认 `small`）、`downloadRoot` 及麦克风名称（默认复用 `chat/config.json` 的统一 Python 环境）。
+
+## Android 版
+
+仓库内 [`android/`](android/README.md) 提供了离线运行的 Android 3D 悬浮窗版本（需 Android 8.0+ 与支持 WebGL 2 的 System WebView）：
+
+- **动作与物理**：支持校服四段站立待机轮播、单指拖动拎起及 VRM 0.x 弹簧骨骼物理（尾巴摆动与裙摆防穿模碰撞）。
+- **交互与渲染**：支持双指捏合缩放、轻触/拎起/待机事件语音及 `あ/い/う/え/お` 口型同步，并可在主界面实时切换「普通 / 增强」渲染效果与开关事件语音。
+- **构建与安装**：详见 [`android/README.md`](android/README.md)。
 
 ## 离屏渲染与自动化验证
 
