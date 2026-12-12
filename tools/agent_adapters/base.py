@@ -121,19 +121,87 @@ def codex_executable(setting: str = "") -> Path:
     return Path(found) if found else Path("codex.exe")
 
 
+DSH_LAUNCHERS = ("dsh", "dsh.cmd", "dsh.exe")
+_DSH_NPM_BIN = Path("node_modules/@deepseek-ai/dsh/lib/bin.js")
+
+
+def _dsh_search_path() -> str:
+    path = os.environ.get("PATH", "")
+    if sys.platform != "win32":
+        return path
+
+    import winreg
+
+    # Explorer may have started before Node.js or npm updated PATH.
+    entries = [path]
+    for hive, key in (
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        (winreg.HKEY_CURRENT_USER, "Environment"),
+    ):
+        try:
+            with winreg.OpenKey(hive, key) as env_key:
+                value, kind = winreg.QueryValueEx(env_key, "Path")
+                if kind == winreg.REG_EXPAND_SZ:
+                    value = winreg.ExpandEnvironmentStrings(value)
+                if isinstance(value, str) and value:
+                    entries.append(value)
+        except OSError:
+            continue
+    return os.pathsep.join(entry for entry in entries if entry)
+
+
+def _dsh_node(search_path: str, prefix: Path | None = None) -> str | Path:
+    if prefix is not None and (local_node := prefix / "node.exe").is_file():
+        return local_node
+    if node := shutil.which("node", path=search_path):
+        return node
+    raise RuntimeError("未找到 Node.js。请安装 Node.js 并将 node.exe 所在目录加入 PATH。")
+
+
 def dsh_command(setting: str = "") -> list[Any]:
+    search_path = _dsh_search_path()
     if setting:
         exe = Path(setting)
         if exe.suffix.lower() in (".js", ".mjs"):
-            return [shutil.which("node") or "node", exe]
-        return [exe]
-    npm_bin = Path(os.environ.get("APPDATA", "")) / "npm/node_modules/@deepseek-ai/dsh/lib/bin.js"
-    node = shutil.which("node")
-    if npm_bin.is_file() and node:
-        return [node, npm_bin]
-    if cmd := (shutil.which("dsh.cmd") or shutil.which("dsh")):
-        return [cmd]
-    raise RuntimeError("未找到 dsh，请先运行 npm install -g @deepseek-ai/dsh。")
+            if not exe.is_file():
+                raise RuntimeError(f"找不到 DSH 脚本：{exe}")
+            return [_dsh_node(search_path), exe]
+        if setting.lower() not in DSH_LAUNCHERS:
+            if exe.suffix.lower() == ".cmd" and (script := exe.parent / _DSH_NPM_BIN).is_file():
+                return [_dsh_node(search_path, exe.parent), script]
+            return [exe]
+
+    if sys.platform != "win32":
+        if launcher := shutil.which("dsh", path=search_path):
+            return [launcher]
+    else:
+        launcher = shutil.which("dsh.exe", path=search_path) or shutil.which("dsh.cmd", path=search_path)
+        if launcher and Path(launcher).suffix.lower() == ".exe":
+            return [launcher]
+
+        prefixes = []
+        if prefix := os.environ.get("NPM_CONFIG_PREFIX"):
+            prefixes.append(Path(prefix))
+        if launcher:
+            prefixes.append(Path(launcher).parent)
+        if appdata := os.environ.get("APPDATA"):
+            prefixes.append(Path(appdata) / "npm")
+        for prefix in prefixes:
+            if (script := prefix / _DSH_NPM_BIN).is_file():
+                return [_dsh_node(search_path, prefix), script]
+        if launcher:
+            return [launcher]
+
+    raise RuntimeError("未找到 dsh。请运行 npm install -g @deepseek-ai/dsh，或在后端配置中手动指定启动命令。")
+
+
+def dsh_acp_args(args: list[str]) -> list[str]:
+    if args[:1] == ["web"] or any(
+        arg == "--profile=web" or (arg == "--profile" and args[index + 1:index + 2] == ["web"])
+        for index, arg in enumerate(args)
+    ):
+        raise RuntimeError("dsh web 启动浏览器服务。请将 ACP 启动命令改为 dsh --profile acp。")
+    return args or ["--profile", "acp"]
 
 
 def agy_command(setting: str = "") -> list[Any]:

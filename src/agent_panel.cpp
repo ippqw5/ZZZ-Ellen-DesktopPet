@@ -682,8 +682,7 @@ void AgentPanel::tryEnsureHost()
     try {
         ensureHost();
     } catch (const std::exception& e) {
-        panelNote_ = std::string("未检测到可用的 Agent 或 Python 运行环境（") + e.what() +
-            "）。你可关闭「启用 Agent 交互」纯享 3D 桌宠，或按说明配置 chat/agents.json。";
+        panelNote_ = std::string("Agent 后台服务启动失败：") + e.what();
     }
 }
 
@@ -2903,7 +2902,7 @@ void AgentPanel::drawBackendsTab(float scale)
         ImGui::SetNextItemWidth(220 * scale);
         ImGui::InputTextWithHint("名称", "例如 Claude ACP", &editAgentLabel_);
         ImGui::SetNextItemWidth(340 * scale);
-        ImGui::InputTextWithHint("启动命令", "例如 claude-agent-acp 或 gemini --experimental-acp", &editAgentCommand_);
+        ImGui::InputTextWithHint("启动命令", "例如 dsh --profile acp 或 claude-agent-acp", &editAgentCommand_);
         ImGui::Checkbox("启用 MCP（允许控制桌宠动作与保存长期记忆）", &editAgentInjectMcp_);
         ImGui::SameLine();
         ImGui::Checkbox("添加后设为当前", &editAgentSetDefault_);

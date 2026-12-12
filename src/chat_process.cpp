@@ -66,7 +66,7 @@ fs::path namedCondaPython(std::wstring_view envName)
     return {};
 }
 
-fs::path agentPython(const ProfilePaths& profile)
+fs::path voicePython(const ProfilePaths& profile)
 {
     if (auto configured = configuredPython(profile, "chat/config.json"); !configured.empty()) return configured;
     if (auto legacyTts = configuredPython(profile, "chat/tts.json"); !legacyTts.empty()) return legacyTts;
@@ -152,19 +152,22 @@ void ChatProcess::startAgent(const ProfilePaths& profile, const fs::path& assets
 {
     std::wstring extra = L" --worker host --assets " + commandArgument(fs::absolute(assets).native());
     if (!runtimeJson.empty()) extra += L" --runtime " + commandArgument(fs::absolute(runtimeJson).native());
-    launch(profile, L"agent_bridge.py", std::move(extra));
+    launch(profile, std::move(extra), false);
 }
 
 void ChatProcess::startAgentWorker(const ProfilePaths& profile, std::wstring_view workerKind)
 {
-    launch(profile, L"agent_bridge.py", L" --worker " + std::wstring(workerKind));
+    launch(profile, L" --worker " + std::wstring(workerKind), true);
 }
 
-void ChatProcess::launch(const ProfilePaths& profile, const fs::path& scriptName, std::wstring extraArguments)
+void ChatProcess::launch(const ProfilePaths& profile, std::wstring extraArguments, bool voiceWorker)
 {
     stop();
-    const auto python = agentPython(profile);
-    const auto script = executablePath().parent_path() / scriptName;
+    const auto appDir = executablePath().parent_path();
+    const auto python = voiceWorker ? voicePython(profile) : appDir / L"agent-python" / L"python.exe";
+    if (!voiceWorker && !fs::is_regular_file(python))
+        throw std::runtime_error("Missing bundled Agent runtime (agent-python/python.exe). Extract the full Windows package.");
+    const auto script = appDir / L"agent_bridge.py";
     if (!fs::is_regular_file(script))
         throw std::runtime_error("Missing " + script.filename().string() + " alongside the executable");
     if (profile.native.empty())

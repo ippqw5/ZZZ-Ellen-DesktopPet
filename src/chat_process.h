@@ -45,7 +45,7 @@ public:
     std::deque<Json> drain();
 
 private:
-    void launch(const ProfilePaths& profile, const std::filesystem::path& script, std::wstring extraArguments);
+    void launch(const ProfilePaths& profile, std::wstring extraArguments, bool voiceWorker);
     void read(HANDLE pipe);
 
     Handle process_, job_, input_;

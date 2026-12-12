@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -21,7 +22,7 @@ import urllib.error
 import urllib.request
 
 from agent_adapters import ADAPTER_TYPES, AgentAdapter, Cancelled, LineProcess
-from agent_adapters.base import agy_command, codex_executable, dsh_command
+from agent_adapters.base import DSH_LAUNCHERS, agy_command, codex_executable, dsh_acp_args, dsh_command
 
 # --- Inline fallback tags (for non-MCP backends) and emotion tags ---
 MEMORY_TAG = re.compile(r"\[\s*(?:mem|memory|记忆)\s*[:：]\s*([^\]\r\n]+)\]", re.I)
@@ -1010,6 +1011,8 @@ class AgentHost:
                 parsed_cmd = self._parse_command_line(cmd.get("command"))
                 if not parsed_cmd:
                     raise RuntimeError("自定义 ACP Agent 必须填写启动命令（例如 claude-agent-acp）。")
+                if Path(parsed_cmd[0]).name.lower() in DSH_LAUNCHERS:
+                    dsh_acp_args(parsed_cmd[1:])
                 cfg["command"] = parsed_cmd
             if open_url := str(cmd.get("openUrlTemplate") or "").strip():
                 cfg["openUrlTemplate"] = open_url
@@ -1242,7 +1245,11 @@ class AgentHost:
         items = []
         for aid, adapter in self.adapters.items():
             raw_cmd = adapter.config.get("command")
-            cmd_str = " ".join(str(x) for x in raw_cmd) if isinstance(raw_cmd, list) else str(raw_cmd or "")
+            if isinstance(raw_cmd, list):
+                args = [str(arg) for arg in raw_cmd]
+                cmd_str = subprocess.list2cmdline(args) if sys.platform == "win32" else shlex.join(args)
+            else:
+                cmd_str = str(raw_cmd or "")
             cached_opts = getattr(adapter, "_cached_options", None) or {}
             items.append({
                 "id": aid,

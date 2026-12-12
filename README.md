@@ -75,14 +75,22 @@
 > - 未安装 Python 或 AI Agent 时可正常体验完整 3D 桌宠（换装、站坐、拎起物理、52 条事件语音与口型同步）；也可在「设置 → Agent」中关闭「启用 Agent 交互」隐藏底部悬浮胶囊。
 > - 常用操作：右击艾莲或按 `F1` 打开菜单，按 `Space` / `Enter` / `S` 切换站立与坐下休息，鼠标悬停滚轮缩放，详见 [桌面操作与配置](#桌面操作与配置)。
 
-### 可选：一键配置 Python 环境（AI Agent 对话与语音交互）
+### 接入 Agent 与 DSH
 
-如果想启用 AI 对话、MCP 控制或语音功能（无需 C++ 编译器），直接双击解压目录中的 **`setup-python.bat`**（或在终端运行 `.\setup-python.ps1`），按需求选择档位即可。所有档位共用隔离虚拟环境 `.venv\` 与同一份 `config/ellen/chat/` 配置，**随时可再次运行脚本从低档无损升级到高档**：
+Windows 构建在程序旁的 `agent-python/` 内提供 Agent 桥接运行时。安装对应的 CLI 后，即可在「设置 → Agent → 后端配置」添加后端并使用文字对话和 MCP，无需安装系统 Python。
+
+1. 安装 Node.js 和 DSH（`npm install -g @deepseek-ai/dsh`），在「后端配置」点「刷新」和「+ 添加 DSH」，再将 DSH 设为当前后端。
+2. 自动检测会查桌宠继承的 `PATH`、Windows 当前登记的系统与用户 `PATH`，以及 npm 全局安装路径（`NPM_CONFIG_PREFIX`、`dsh.cmd` 同级和默认的 `%APPDATA%\npm`）。如果仍未检测到，点「+ 自定义 ACP」，将启动命令填为 `dsh --profile acp`。
+3. 如果桌宠无法解析命令，可在终端用 `where.exe node` 和 `npm root -g` 查到路径，然后填写 `"C:\实际路径\node.exe" "C:\npm全局模块目录\@deepseek-ai\dsh\lib\bin.js" --profile acp`。桌宠会启动 ACP 子进程并通过标准输入输出通信。`dsh web` 启动的是浏览器服务，桌宠不会连接该服务的端口。
+
+### 可选：一键配置语音 Python 环境
+
+需要本地麦克风转写或 GPT-SoVITS 时，双击 **`setup-python.bat`**（或运行 `.\setup-python.ps1`），按需求选择档位。脚本使用独立的 `.venv\` 和同一份 `config/ellen/chat/` 配置，支持从低档升级到高档。
 
 | 档位 | 参数名 | 依赖要求 | 解锁能力 |
 | :---: | :--- | :--- | :--- |
-| **0** | *(无需运行脚本)* | 无 Python | 纯 3D 桌宠、双服装、站坐与物理、52 条内置中文事件语音与口型 |
-| **1** | `agent` | **Python 3.10+**（纯标准库，0 个 pip 包） | AI 文字对话（Codex / DSH / Antigravity / ACP）、MCP 看屏幕/控桌宠、Windows OneCore 中文语音朗读 |
+| **0** | *(无需运行脚本)* | 便携包自带 Agent 运行时 | 3D 桌宠、事件语音、Agent 文字对话、MCP 和 OneCore 中文朗读 |
+| **1** | `agent` | **Python 3.10+**（0 个 pip 包） | 创建后续语音档位使用的独立环境 |
 | **2** | `stt-cpu` | 档位 1 + `faster-whisper==1.2.1` | 额外解锁本地麦克风语音转写（CPU `int8`，无 NVIDIA 独显可用） |
 | **3** | `stt-cuda` | 档位 2 + `nvidia-cublas-cu12` / `cudnn-cu12` | NVIDIA GPU 加速语音转写（`cuda/float16`，免装系统 CUDA Toolkit；无 GPU 自动回退 CPU） |
 | **4** | `gpt-sovits` | 档位 3 + 已有 GPT-SoVITS API 或本地环境 | 接入艾莲微调 GPT-SoVITS 5 档情绪流式朗读（自动校验并写入 `chat/tts.json`） |
@@ -99,7 +107,6 @@
 ```
 
 > [!NOTE]
-> - 启用 AI 对话还需安装至少一个受支持的 Agent CLI（Codex / DSH / Antigravity 或自定义 ACP），启动桌宠后在「设置 → Agent → 后端配置」一键检测添加即可。
 > - 未检测到 Python 3.10+ 时，脚本支持通过 `winget` 自动安装用户级 Python 3.12（无需管理员权限）。
 
 如需修改代码或自行从源码编译，请直接查看 [构建与运行](#构建与运行)。
@@ -189,7 +196,7 @@ assets/
 - Visual Studio 2022（包含「使用 C++ 的桌面开发」）
 - CMake 3.28+
 - Slang（可通过 Windows Vulkan SDK 安装，或传入 `-Dslang_DIR=<Slang CMake 路径>`）
-- Python 3.10+（仅在启用 AI 对话、TTS 或麦克风语音输入时需要，可用 `tools/setup-python.ps1` 一键配置）
+- Python 3.10+（本地转写或 GPT-SoVITS 语音工作进程使用，可用 `tools/setup-python.ps1` 一键配置）
 
 ### 编译与启动
 

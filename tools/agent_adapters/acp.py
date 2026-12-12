@@ -11,7 +11,10 @@ import threading
 import time
 from typing import Any, Callable
 
-from .base import AgentAdapter, Capabilities, LineProcess, agy_command, dsh_command, windows_credential
+from .base import (
+    DSH_LAUNCHERS, AgentAdapter, Capabilities, LineProcess, agy_command,
+    dsh_acp_args, dsh_command, windows_credential,
+)
 
 DEEPSEEK_CREDENTIALS = ("ZZZ-Ellen-DesktopPet/DeepSeek", "ZZZ-DesktopPet/DeepSeek")
 SAFE_ELLEN_MCP_TOOLS = (
@@ -111,7 +114,7 @@ class AcpAdapter(AgentAdapter):
         if str(self.config.get("preset") or "").strip().lower() == "dsh":
             return True
         raw_cmd = self.config.get("command")
-        if isinstance(raw_cmd, list) and raw_cmd and str(raw_cmd[0]).strip().lower() in ("dsh", "dsh.cmd"):
+        if isinstance(raw_cmd, list) and raw_cmd and Path(str(raw_cmd[0])).name.lower() in DSH_LAUNCHERS:
             return True
         return not raw_cmd and self.agent_id.lower() == "dsh"
 
@@ -155,8 +158,9 @@ class AcpAdapter(AgentAdapter):
         raw_cmd = self.config.get("command")
         if isinstance(raw_cmd, list) and raw_cmd:
             head = str(raw_cmd[0]).strip()
-            if head.lower() in ("dsh", "dsh.cmd") and not Path(head).is_file():
-                return [*dsh_command(str(self.config.get("executable") or "")), *raw_cmd[1:]]
+            if Path(head).name.lower() in DSH_LAUNCHERS:
+                args = dsh_acp_args([str(arg) for arg in raw_cmd[1:]])
+                return [*dsh_command(str(self.config.get("executable") or head)), *args]
             if head.lower() in ("agy", "agy.exe") and not Path(head).is_file():
                 cmd = [*agy_command(str(self.config.get("executable") or "")), *raw_cmd[1:]]
                 if perm == "bypass" and "--dangerously-skip-permissions" not in cmd:
