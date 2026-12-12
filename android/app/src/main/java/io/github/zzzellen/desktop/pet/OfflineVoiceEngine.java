@@ -28,8 +28,10 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -242,6 +244,9 @@ final class OfflineVoiceEngine {
     }
 
     File modelRootDir() {
+        if (!BuildConfig.DEBUG) {
+            return new File(appContext.getFilesDir(), "bundled-voice-v1");
+        }
         File internal = new File(appContext.getFilesDir(), "voice-models");
         if (hasAnyModels(internal)) {
             return internal;
@@ -267,6 +272,10 @@ final class OfflineVoiceEngine {
 
     ModelStatus inspectModels() {
         File root = modelRootDir();
+        // Release assets are verified at build time. Materialize each model on its worker thread.
+        if (!BuildConfig.DEBUG) {
+            return new ModelStatus(root, hasAssets("stt"), hasAssets("tts"), hasAssets("tts/refs"));
+        }
         boolean sttReady = new File(root, "stt/model.int8.onnx").isFile()
                 && new File(root, "stt/tokens.txt").isFile();
         boolean ttsReady = new File(root, "tts/encoder.int8.onnx").isFile()
@@ -277,6 +286,16 @@ final class OfflineVoiceEngine {
         boolean refsReady = new File(root, "tts/refs/refs.json").isFile()
                 && new File(root, "tts/refs/calm.wav").isFile();
         return new ModelStatus(root, sttReady, ttsReady, refsReady);
+    }
+
+    private boolean hasAssets(String group) {
+        try {
+            String[] entries = appContext.getAssets().list("voice-models/" + group);
+            return entries != null && entries.length > 0;
+        } catch (IOException e) {
+            Log.e(TAG, "Cannot read voice assets: " + group, e);
+            return false;
+        }
     }
 
     void transcribeAsync(float[] pcm16k, TranscribeCallback callback) {
@@ -618,11 +637,40 @@ final class OfflineVoiceEngine {
         }
     }
 
+    private File prepareModels(String group) throws IOException {
+        File root = modelRootDir();
+        if (BuildConfig.DEBUG) return root;
+        File target = new File(root, group);
+        if (!target.isDirectory()) {
+            File staging = new File(root, group + ".tmp");
+            copyVoiceAssets("voice-models/" + group, staging);
+            Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        }
+        return root;
+    }
+
+    private void copyVoiceAssets(String path, File directory) throws IOException {
+        Files.createDirectories(directory.toPath());
+        String[] files = appContext.getAssets().list(path);
+        if (files == null || files.length == 0) throw new IOException("缺少内置语音资源：" + path);
+        for (String name : files) {
+            String child = path + "/" + name;
+            File dest = new File(directory, name);
+            if (name.equals("refs")) {
+                copyVoiceAssets(child, dest);
+            } else {
+                try (InputStream in = appContext.getAssets().open(child)) {
+                    Files.copy(in, dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
     private OfflineRecognizer ensureRecognizer() throws IOException {
         if (recognizer != null) {
             return recognizer;
         }
-        File root = modelRootDir();
+        File root = prepareModels("stt");
         File model = new File(root, "stt/model.int8.onnx");
         File tokens = new File(root, "stt/tokens.txt");
         if (!model.isFile() || !tokens.isFile()) {
@@ -656,7 +704,7 @@ final class OfflineVoiceEngine {
         if (tts != null) {
             return tts;
         }
-        File root = modelRootDir();
+        File root = prepareModels("tts");
         File encoder = new File(root, "tts/encoder.int8.onnx");
         File decoder = new File(root, "tts/decoder.int8.onnx");
         File vocoder = new File(root, "tts/vocos_24khz.onnx");

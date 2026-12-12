@@ -14,6 +14,8 @@
 
 在「设置与调试 → 版本信息」查看 APK 版本、作者和仓库，或检查 Android 正式版更新。
 
+正式版内置语音识别、语音合成和五组情绪参考音。首次使用识别和朗读时会分别解包，请额外预留约 420 MiB 空间。配置对话模型后，授予麦克风权限，长按艾莲说话。在「设置与调试 → 对话与语音设置」可开启回复朗读。
+
 ## 构建与安装
 
 需要 JDK 17、Android SDK Platform 35、Build-Tools 35.0.0、Node.js 22+ 和 Python 3.8+。设置 `JAVA_HOME` 和 `ANDROID_HOME`，并把 SDK 的 `platform-tools` 加入 `PATH`。
@@ -50,6 +52,14 @@ adb install -r (Join-Path $apkDir $apkFile)
 打开「设置与调试 → 对话与语音设置 → Ollama 本地」，使用默认地址 `http://127.0.0.1:11434`。服务由 App 启动。在模型表点击「下载」，完成后点击「选用」，之后可离线对话。首次需要联网和模型所占的存储空间，`qwen2.5:1.5b` 约 986 MB。保留浮窗时，关闭主页面后仍可本地对话。
 
 ### 离线语音模型与词表
+
+正式版从仓库根目录下的 `assets/ellen/voice-models/` 读取语音模型包。按前面的步骤准备渲染资源和 Ollama 后运行 `assembleRelease`，再用发布密钥签名。也可以用绝对路径指定模型包目录。
+
+```powershell
+.\android\gradlew.bat -p android assembleRelease "-PvoiceModelsDir=D:/path/to/voice-models"
+```
+
+模型包须包含 `stt/` 下的 SenseVoice 模型和词表、`tts/` 下的 ZipVoice 编解码器、Vocos、词表、中英文词典，以及 `tts/refs/` 下的 `refs.json` 和五组长短参考音。完整文件名见 [app/build.gradle](app/build.gradle) 中的 `voiceFiles`。Gradle 只打包清单内的文件，缺失或空文件会使构建失败。
 
 从仓库根目录运行 `.\android\push-voice-models.ps1 -ModelDir <模型包目录>`，将离线语音模型装入调试版 App。模型包有 `tts/lexicon-en-us.txt` 时直接使用，否则脚本从 sherpa-onnx 下载。已有模型包也可通过同一脚本补装词典。
 

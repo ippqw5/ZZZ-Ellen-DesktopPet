@@ -5,6 +5,15 @@ plugins {
 def rendererAssets = rootProject.file('renderer/build/assets')
 def sharedKnowledgeDir = rootProject.file('../knowledge')
 def generatedKnowledgeRoot = layout.buildDirectory.dir('generated/ellen-knowledge')
+def voiceSource = rootProject.file(providers.gradleProperty('voiceModelsDir')
+        .getOrElse('../assets/ellen/voice-models'))
+def voiceAssets = layout.buildDirectory.dir('generated/release-voice')
+def voiceFiles = ['stt/model.int8.onnx', 'stt/tokens.txt',
+        'tts/encoder.int8.onnx', 'tts/decoder.int8.onnx', 'tts/vocos_24khz.onnx',
+        'tts/lexicon.txt', 'tts/lexicon-en-us.txt', 'tts/tokens.txt', 'tts/refs/refs.json'] +
+        ['calm', 'happy', 'lazy', 'serious', 'tsundere'].collectMany {
+            ["tts/refs/${it}.wav", "tts/refs/${it}_full.wav"]
+        }
 def bundledOllamaDir = rootProject.file('build/generated/ollama')
 def bundledOllamaJni = new File(bundledOllamaDir, 'jniLibs')
 def bundledOllamaLibs = new File(bundledOllamaJni, 'arm64-v8a')
@@ -29,7 +38,7 @@ android {
         applicationId 'io.github.zzzellen.desktop.pet'
         minSdk 26
         targetSdk 35
-        versionCode 4
+        versionCode 5
         versionName '1.0.0'
         base {
             archivesName = "ZZZ-Ellen-DesktopPet-Android-v${versionName}"
@@ -61,7 +70,29 @@ android {
     // These inputs are generated. Exclude legacy staging under src/main on existing checkouts.
     sourceSets.main.assets.setSrcDirs([rendererAssets, generatedKnowledgeRoot, bundledOllamaAssets])
     sourceSets.main.jniLibs.setSrcDirs([bundledOllamaJni])
+    sourceSets.release.assets.setSrcDirs([voiceAssets])
 }
+
+def verifyVoice = tasks.register('verifyReleaseVoiceModels') {
+    doLast {
+        def missing = voiceFiles.findAll { new File(voiceSource, it).length() == 0 }
+        if (missing) {
+            throw new GradleException("Missing voice files in ${voiceSource}: ${missing.join(', ')}. Set -PvoiceModelsDir=<path>.")
+        }
+    }
+}
+
+def syncVoice = tasks.register('syncReleaseVoiceModels', Sync) {
+    dependsOn(verifyVoice)
+    // Gradle ignores extra files added to output directories during up-to-date checks.
+    outputs.upToDateWhen { false }
+    from(voiceSource) {
+        include voiceFiles
+        into 'voice-models'
+    }
+    into voiceAssets
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn(syncVoice) }
 
 dependencies {
     implementation files('libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar')
