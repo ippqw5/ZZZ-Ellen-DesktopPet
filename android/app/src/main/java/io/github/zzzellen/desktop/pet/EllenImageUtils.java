@@ -95,9 +95,17 @@ final class EllenImageUtils {
             decoded.recycle();
         }
 
-        Bitmap resized = scaleDown(oriented, maxSidePx);
-        if (resized != oriented) {
-            oriented.recycle();
+        return compressBitmap(oriented, maxSidePx, jpegQuality, true);
+    }
+
+    static CompressedImage compressBitmap(Bitmap source) {
+        return compressBitmap(source, DEFAULT_MAX_SIDE, DEFAULT_JPEG_QUALITY, false);
+    }
+
+    static CompressedImage compressBitmap(Bitmap source, int maxSidePx, int jpegQuality, boolean recycleSource) {
+        Bitmap resized = scaleDown(source, maxSidePx);
+        if (resized != source && recycleSource) {
+            source.recycle();
         }
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -115,7 +123,11 @@ final class EllenImageUtils {
         int finalW = resized.getWidth();
         int finalH = resized.getHeight();
         if (preview != resized) {
-            resized.recycle();
+            if (resized != source || recycleSource) {
+                resized.recycle();
+            }
+        } else if (!recycleSource && preview == source) {
+            preview = source.copy(Bitmap.Config.ARGB_8888, false);
         }
 
         return new CompressedImage(dataUri, preview, finalW, finalH, jpeg.length);

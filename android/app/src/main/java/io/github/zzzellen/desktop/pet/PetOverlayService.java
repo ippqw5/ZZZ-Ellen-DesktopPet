@@ -219,6 +219,14 @@ public final class PetOverlayService extends Service {
         });
     }
 
+    static void hideFloatingBubbleNow() {
+        PetOverlayService instance = activeInstance;
+        if (instance == null) {
+            return;
+        }
+        instance.mainHandler.post(instance::hideFloatingBubble);
+    }
+
     static void startDynamicLipSync(int[] frames) {
         dynamicSpeaking = true;
         PetOverlayService instance = activeInstance;

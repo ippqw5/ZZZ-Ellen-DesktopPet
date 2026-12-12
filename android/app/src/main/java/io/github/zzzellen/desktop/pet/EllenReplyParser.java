@@ -280,6 +280,27 @@ final class EllenReplyParser {
         };
     }
 
+    static boolean wantsScreenCapture(String raw) {
+        if (raw == null) return false;
+        String low = raw.trim().toLowerCase(Locale.ROOT);
+        if (low.isEmpty()) return false;
+        String[] negatives = {"别截屏", "不要截屏", "不用截屏", "别截图", "别看屏幕", "不要看屏幕", "不用看屏幕", "don't screenshot"};
+        for (String neg : negatives) {
+            if (low.contains(neg)) return false;
+        }
+        String[] triggers = {
+                "截屏", "截图", "看屏幕", "看看屏幕", "看下屏幕", "看一下屏幕", "看我屏幕",
+                "看看当前画面", "看下当前画面", "当前画面", "当前界面", "屏幕上", "画面里",
+                "帮我看下这个", "帮我看看这个", "看下这个页面", "看看这个页面", "看看手机",
+                "看下报错", "看看报错", "看看我的屏", "看下我的屏",
+                "screenshot", "capture screen", "see my screen", "look at the screen", "look at my screen",
+        };
+        for (String t : triggers) {
+            if (low.contains(t)) return true;
+        }
+        return false;
+    }
+
     static PetAction matchFastVoiceCommand(String raw) {
         if (raw == null) return null;
         String norm = raw.replaceAll("[\\s.,!?~。，！？、～…]+", "");

@@ -73,4 +73,6 @@
     <string name="tts_default_sample">好困啊，今天的工作能不能先放一放，我想趴在桌上歇会儿。</string>
     <string name="tts_speak">Speak</string>
     <string name="debug_stt_test">Test Offline STT</string>
+    <string name="screen_service_label">Ellen Joe (Screen Look)</string>
+    <string name="screen_service_desc">Captures a single screenshot only when you ask Ellen to look at your screen. Does not read UI nodes or keystrokes.</string>
 </resources>

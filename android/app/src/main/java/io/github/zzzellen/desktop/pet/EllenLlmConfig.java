@@ -20,6 +20,7 @@ final class EllenLlmConfig {
     private static final String KEY_CALL_NAME = "call_name";
     private static final String KEY_AUTO_SPEAK = "auto_speak";
     private static final String KEY_WEB_SEARCH = "web_search";
+    private static final String KEY_ALLOW_SCREEN_CAPTURE = "allow_screen_capture";
 
     enum Preset {
         DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash", false),
@@ -181,6 +182,20 @@ final class EllenLlmConfig {
                 prefs.getString(prefix + "url", defUrl),
                 prefs.getString(prefix + "model", defModel),
                 prefs.getString(prefix + "key", defKey));
+    }
+
+    static boolean isScreenCaptureAllowed(Context context) {
+        return context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_ALLOW_SCREEN_CAPTURE, true);
+    }
+
+    static void setScreenCaptureAllowed(Context context, boolean allowed) {
+        context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_ALLOW_SCREEN_CAPTURE, allowed)
+                .apply();
     }
 
     static EllenLlmConfig load(Context context) {

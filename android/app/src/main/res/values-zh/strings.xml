@@ -73,4 +73,6 @@
     <string name="tts_default_sample">好困啊，今天的工作能不能先放一放，我想趴在桌上歇会儿。</string>
     <string name="tts_speak">合成朗读</string>
     <string name="debug_stt_test">测试离线 STT</string>
+    <string name="screen_service_label">艾莲·乔（看屏幕截屏）</string>
+    <string name="screen_service_desc">仅在您主动让艾莲查看当前屏幕时截取一帧画面用于问答，不读取输入内容或后台监控。</string>
 </resources>

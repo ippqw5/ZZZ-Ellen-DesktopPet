@@ -193,6 +193,87 @@ final class EllenConversationManager {
             text = "帮我看看这张图。";
         }
         final String finalUserText = text;
+
+        // Auto-capture current screen when user explicitly asks Ellen to look at the screen.
+        if (image == null && EllenReplyParser.wantsScreenCapture(finalUserText)) {
+            if (!EllenScreenService.isSupported()) {
+                long turnGen = activeTurnGen.incrementAndGet();
+                synchronized (this) {
+                    entries.add(new ChatEntry(idSeq.getAndIncrement(), true, finalUserText, "",
+                            userMeta != null ? userMeta : ""));
+                }
+                notifyMessages();
+                appendAssistantAndSpeak("当前系统版本低于 Android 11，没法用无障碍截屏看画面哦。", "calm",
+                        "截屏不可用", allowSpeak, turnGen, null);
+                return;
+            }
+            if (!EllenLlmConfig.isScreenCaptureAllowed(appContext)) {
+                long turnGen = activeTurnGen.incrementAndGet();
+                synchronized (this) {
+                    entries.add(new ChatEntry(idSeq.getAndIncrement(), true, finalUserText, "",
+                            userMeta != null ? userMeta : ""));
+                }
+                notifyMessages();
+                appendAssistantAndSpeak("看屏幕开关现在是关着的，去「设置 → 语音看屏幕」里打开我就能帮你看了。", "lazy",
+                        "未开启看屏", allowSpeak, turnGen, null);
+                return;
+            }
+            if (!EllenScreenService.isConnected()) {
+                long turnGen = activeTurnGen.incrementAndGet();
+                synchronized (this) {
+                    entries.add(new ChatEntry(idSeq.getAndIncrement(), true, finalUserText, "",
+                            userMeta != null ? userMeta : ""));
+                }
+                notifyMessages();
+                appendAssistantAndSpeak("系统无障碍里的「艾莲·乔（看屏幕截屏）」还没开呢，去「设置 → 语音看屏幕」开一次就行。", "lazy",
+                        "待授权无障碍", allowSpeak, turnGen, null);
+                return;
+            }
+
+            long capGen = activeTurnGen.incrementAndGet();
+            PetOverlayService.hideFloatingBubbleNow();
+            notifyState(true, "艾莲正在截屏看画面…", currentEmotion);
+            mainHandler.postDelayed(() -> {
+                if (activeTurnGen.get() != capGen) {
+                    return;
+                }
+                EllenScreenService.captureScreenAsync(new EllenScreenService.CaptureCallback() {
+                    @Override
+                    public void onCaptured(EllenImageUtils.CompressedImage shot) {
+                        if (activeTurnGen.get() != capGen) {
+                            return;
+                        }
+                        String meta = (userMeta == null || userMeta.isEmpty()) ? "自动截屏" : (userMeta + " · 截屏");
+                        dispatchUserMessage(finalUserText, meta, allowSpeak, shot, true);
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (activeTurnGen.get() != capGen) {
+                            return;
+                        }
+                        synchronized (EllenConversationManager.this) {
+                            entries.add(new ChatEntry(idSeq.getAndIncrement(), true, finalUserText, "",
+                                    userMeta != null ? userMeta : ""));
+                        }
+                        notifyMessages();
+                        appendAssistantAndSpeak("刚才没截到屏：" + message, "tsundere",
+                                "截屏失败", allowSpeak, capGen, null);
+                    }
+                });
+            }, 120L);
+            return;
+        }
+
+        dispatchUserMessage(finalUserText, userMeta, allowSpeak, image, false);
+    }
+
+    private void dispatchUserMessage(
+            String finalUserText,
+            String userMeta,
+            boolean allowSpeak,
+            EllenImageUtils.CompressedImage image,
+            boolean isScreenCapture) {
         long turnGen = activeTurnGen.incrementAndGet();
         EllenLlmClient.ActiveCall prev = activeCall;
         if (prev != null) {
@@ -237,7 +318,7 @@ final class EllenConversationManager {
 
         if (!config.isReady()) {
             PrototypeReplyRouter.Reply fallback = image != null
-                    ? new PrototypeReplyRouter.Reply("图片传上来了，不过现在还没配好 LLM 接口，去设置里填上 API Key 我就能看图了。", "lazy")
+                    ? new PrototypeReplyRouter.Reply("画面截到了，不过现在还没配好 LLM 接口，去设置里填上 API Key 我就能看图了。", "lazy")
                     : PrototypeReplyRouter.route(finalUserText, false, currentEmotion);
             String badge = config.enabled ? "离线回退（未配置 LLM）" : "离线规则";
             appendAssistantAndSpeak(fallback.text, fallback.emotion, badge, shouldSpeak, turnGen,
@@ -253,7 +334,7 @@ final class EllenConversationManager {
             entries.add(assistantEntry);
         }
         notifyMessages();
-        notifyState(true, image != null ? "艾莲看图中…" : "艾莲思考中…", currentEmotion);
+        notifyState(true, isScreenCapture ? "艾莲看屏幕中…" : (image != null ? "艾莲看图中…" : "艾莲思考中…"), currentEmotion);
 
         boolean compactForPhoneOllama = config.isOllamaNative()
                 && (config.baseUrl.contains("127.0.0.1") || config.baseUrl.contains("localhost"));
@@ -269,8 +350,11 @@ final class EllenConversationManager {
                 requestMessages.add(llmHistory.get(i));
             }
         }
+        String imageHint = isScreenCapture
+                ? "\n[已自动截取用户当前的手机屏幕画面作为附带图片，请直接结合屏幕内容用艾莲自然简短的口语回复]"
+                : "\n[用户附带了一张图片，请直接结合图片内容用艾莲自然简短的口语回复]";
         String promptWithImageHint = image != null
-                ? built.enrichedUserPrompt + "\n[用户附带了一张图片，请直接结合图片内容用艾莲自然简短的口语回复]"
+                ? built.enrichedUserPrompt + imageHint
                 : built.enrichedUserPrompt;
         requestMessages.add(new EllenLlmClient.Message(
                 "user",

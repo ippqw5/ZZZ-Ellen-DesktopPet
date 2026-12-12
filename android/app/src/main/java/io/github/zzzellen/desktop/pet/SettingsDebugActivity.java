@@ -3,12 +3,15 @@ package io.github.zzzellen.desktop.pet;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -61,6 +64,8 @@ public final class SettingsDebugActivity extends Activity {
     private EditText inputApiKey;
     private EditText inputCallName;
     private TextView llmTestStatus;
+    private Switch switchScreenCapture;
+    private TextView screenServiceStatus;
     private TextView qualityFast;
     private TextView qualityBalanced;
     private TextView qualityHigh;
@@ -143,6 +148,7 @@ public final class SettingsDebugActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshOllamaStopButton();
+        refreshScreenCaptureStatus();
         if (EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId) && !ollamaTableLoaded) {
             refreshOllamaModelTableFromServer(false);
         } else {
@@ -279,6 +285,39 @@ public final class SettingsDebugActivity extends Activity {
                 }
             });
         });
+
+        switchScreenCapture = findViewById(R.id.switch_screen_capture);
+        screenServiceStatus = findViewById(R.id.screen_service_status);
+        switchScreenCapture.setChecked(EllenLlmConfig.isScreenCaptureAllowed(this));
+        switchScreenCapture.setOnCheckedChangeListener((btn, checked) -> {
+            EllenLlmConfig.setScreenCaptureAllowed(this, checked);
+            refreshScreenCaptureStatus();
+        });
+        findViewById(R.id.btn_open_accessibility).setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } catch (ActivityNotFoundException e) {
+                screenServiceStatus.setText("无法打开系统无障碍设置，请手动在系统设置中开启");
+            }
+        });
+        findViewById(R.id.btn_test_screenshot).setOnClickListener(v -> {
+            screenServiceStatus.setText("正在测试截取当前屏幕…");
+            EllenScreenService.captureScreenAsync(new EllenScreenService.CaptureCallback() {
+                @Override
+                public void onCaptured(EllenImageUtils.CompressedImage image) {
+                    screenServiceStatus.setTextColor(Color.parseColor("#7DD3FC"));
+                    screenServiceStatus.setText("截屏成功：" + image.summary()
+                            + " · 以后随时对艾莲说「看看屏幕」即可自动看图");
+                }
+
+                @Override
+                public void onError(String message) {
+                    screenServiceStatus.setTextColor(Color.parseColor("#FF8FA3"));
+                    screenServiceStatus.setText(message);
+                }
+            });
+        });
+        refreshScreenCaptureStatus();
 
         qualityFast = findViewById(R.id.quality_fast);
         qualityBalanced = findViewById(R.id.quality_balanced);
@@ -598,6 +637,27 @@ public final class SettingsDebugActivity extends Activity {
         llmTestStatus.setVisibility(View.VISIBLE);
         llmTestStatus.setText(msg);
         llmTestStatus.setTextColor(Color.parseColor(isError ? "#FF8FA3" : "#7DD3FC"));
+    }
+
+    private void refreshScreenCaptureStatus() {
+        if (screenServiceStatus == null) return;
+        if (!EllenScreenService.isSupported()) {
+            screenServiceStatus.setTextColor(Color.parseColor("#FF8FA3"));
+            screenServiceStatus.setText("需要 Android 11 及以上版本才支持无障碍截屏");
+            return;
+        }
+        boolean connected = EllenScreenService.isConnected();
+        boolean allowed = EllenLlmConfig.isScreenCaptureAllowed(this);
+        if (connected && allowed) {
+            screenServiceStatus.setTextColor(Color.parseColor("#7DD3FC"));
+            screenServiceStatus.setText("无障碍截屏服务：✓ 已就绪（长按艾莲说「看看屏幕」即可直接看图）");
+        } else if (connected) {
+            screenServiceStatus.setTextColor(Color.parseColor("#B8A8BE"));
+            screenServiceStatus.setText("无障碍服务已授权，但上方应用内开关已关闭");
+        } else {
+            screenServiceStatus.setTextColor(Color.parseColor("#B8A8BE"));
+            screenServiceStatus.setText("无障碍服务未开启（仅用于按需截屏，不读输入；侧载安装首次需在应用详情里允许「受限制的设置」）");
+        }
     }
 
     private void refreshVoicePrefChips() {
