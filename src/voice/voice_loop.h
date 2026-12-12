@@ -1,8 +1,8 @@
 #pragma once
 
-#include "chat_process.h"
+#include "agent/chat_process.h"
 #include "microphone.h"
-#include "profile.h"
+#include "desktop/profile.h"
 
 #include <chrono>
 #include <cstdint>

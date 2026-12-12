@@ -80,11 +80,18 @@ def main():
     with data_archive(versions["libc++_30_aarch64.deb"]) as archive:
         binaries["libc++_shared.so"] = read_file(archive, "lib/libc++_shared.so")
 
-    for relative_dir, files in (("jniLibs/arm64-v8a", binaries), ("assets/ollama-licenses", licenses)):
-        target = android / "app/src/main" / relative_dir
+    generated = android / "build/generated/ollama"
+    for relative_dir, files, pattern in (
+        ("jniLibs/arm64-v8a", binaries, "*.so"),
+        ("assets/ollama-licenses", licenses, "*.txt"),
+    ):
+        target = generated / relative_dir
         target.mkdir(parents=True, exist_ok=True)
         for name, contents in files.items():
             (target / name).write_bytes(contents)
+        for old in target.glob(pattern):
+            if old.is_file() and old.name not in files:
+                old.unlink()
     print(f"Prepared Ollama runtime with {len(binaries)} native files and {len(licenses)} notices.")
 
 

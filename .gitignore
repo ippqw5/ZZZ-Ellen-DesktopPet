@@ -4,6 +4,7 @@
 /assets/
 /AGENTS.md
 /.vs/
+/.venv/
 /CMakeUserPresets.json
 __pycache__/
 .ruff_cache/

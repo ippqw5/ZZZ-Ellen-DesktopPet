@@ -1,4 +1,4 @@
-#include "desktop.h"
+#include "desktop/desktop.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -13,18 +13,27 @@
 
 namespace fs = std::filesystem;
 namespace {
-fs::path findAssets(const zzz::CharacterSpec& character, fs::path directory)
+template <typename Matches>
+fs::path findInAncestors(fs::path directory, const fs::path& relative, Matches matches)
 {
-    const auto defaultGlb = character.outfit(character.defaultOutfitIndex).glbFilename;
     while (!directory.empty()) {
-        const auto localAssets = directory / "assets";
-        if (fs::is_regular_file(character.seatedModelsDir(localAssets) / defaultGlb) ||
-            fs::is_regular_file(character.classroomModelsDir(localAssets) / defaultGlb))
-            return localAssets;
+        const auto candidate = directory / relative;
+        if (matches(candidate)) return candidate;
         const auto parent = directory.parent_path();
         if (parent == directory) break;
         directory = parent;
     }
+    return {};
+}
+
+fs::path findAssets(const zzz::CharacterSpec& character, const fs::path& directory)
+{
+    const auto defaultGlb = character.outfit(character.defaultOutfitIndex).glbFilename;
+    const auto assets = findInAncestors(directory, "assets", [&](const fs::path& candidate) {
+        return fs::is_regular_file(character.seatedModelsDir(candidate) / defaultGlb) ||
+            fs::is_regular_file(character.classroomModelsDir(candidate) / defaultGlb);
+    });
+    if (!assets.empty()) return assets;
     throw std::runtime_error("Missing assets folder for " + std::string(character.id) +
         ". Place assets under assets/" + std::string(character.id) + "/ or pass --assets <folder>.");
 }
@@ -37,36 +46,26 @@ bool hasStandingAssets(const zzz::CharacterSpec& character, const fs::path& dire
     return true;
 }
 
-fs::path findStandingAssets(const zzz::CharacterSpec& character, fs::path directory, const fs::path& assets)
+fs::path findStandingAssets(const zzz::CharacterSpec& character, const fs::path& directory, const fs::path& assets)
 {
     if (!assets.empty()) {
         const auto bundled = character.standingModelsDir(assets);
         if (hasStandingAssets(character, bundled)) return bundled;
     }
-    while (!directory.empty()) {
-        const auto candidate = directory / "out/standing";
-        if (hasStandingAssets(character, candidate)) return candidate;
-        const auto parent = directory.parent_path();
-        if (parent == directory) break;
-        directory = parent;
-    }
-    return {};
+    return findInAncestors(directory, "out/standing", [&](const fs::path& candidate) {
+        return hasStandingAssets(character, candidate);
+    });
 }
 
-fs::path findUnifiedAssets(const zzz::CharacterSpec& character, fs::path directory, const fs::path& assets)
+fs::path findUnifiedAssets(const zzz::CharacterSpec& character, const fs::path& directory, const fs::path& assets)
 {
     if (!assets.empty()) {
         const auto bundled = character.classroomModelsDir(assets);
         if (zzz::hasUnifiedAssets(character, bundled)) return bundled;
     }
-    while (!directory.empty()) {
-        const auto candidate = directory / "out/classroom-live";
-        if (zzz::hasUnifiedAssets(character, candidate)) return candidate;
-        const auto parent = directory.parent_path();
-        if (parent == directory) break;
-        directory = parent;
-    }
-    return {};
+    return findInAncestors(directory, "out/classroom-live", [&](const fs::path& candidate) {
+        return zzz::hasUnifiedAssets(character, candidate);
+    });
 }
 
 void validateAlpha(const zzz::PixelImage& image)
@@ -141,7 +140,7 @@ int wmain(int argc, wchar_t** argv)
                     "[--unified-assets <folder>] [--perspective|--ortho] "
                     "[--render output.png] [--render-time seconds] [--render-width px] [--render-height px] "
                     "[--benchmark-frames count] [--camera-output camera.json] "
-                    "[--data-dir <folder>] "
+                    "[--data-dir <folder>] [--fps limit] "
                     "[--window-smoke|--seat-smoke|--voice-smoke|--agent-smoke] "
                     "[--stockings-off] [--springs-off]\n",
                     zzz::availableCharactersList().c_str());
@@ -199,10 +198,9 @@ int wmain(int argc, wchar_t** argv)
             (output.empty() && !windowSmoke && (!unifiedAssets.empty() || !standingAssets.empty()) ? L"standing" : L"seated");
         if (!springs && (desktop || pose == L"seated"))
             throw std::runtime_error("--springs-off requires an offscreen standing or pickup frame.");
-        if (unifiedAssets.empty() && pose != L"seated" && standingAssets.empty())
-            throw std::runtime_error("Missing standing assets. Run the standing export in README.md.");
-
         const bool useUnifiedScene = !unifiedAssets.empty() && pose != L"drag" && springs;
+        if (!useUnifiedScene && pose != L"seated" && standingAssets.empty())
+            throw std::runtime_error("Missing standing assets. Supply the outfit GLBs in assets/ellen/models/standing or pass --standing-assets <folder>.");
         auto scene = useUnifiedScene
             ? zzz::loadUnifiedScene(character, unifiedAssets, selected, assets)
             : zzz::loadCharacterScene(character, assets, selected, pose == L"seated" ? fs::path{} : standingAssets);

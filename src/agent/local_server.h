@@ -1,6 +1,6 @@
 #pragma once
 
-#include "profile.h"
+#include "desktop/profile.h"
 
 #include <atomic>
 #include <cstdint>

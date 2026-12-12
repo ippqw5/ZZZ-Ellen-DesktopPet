@@ -1,4 +1,4 @@
-#include "../character.h"
+#include "character.h"
 
 namespace zzz {
 namespace {

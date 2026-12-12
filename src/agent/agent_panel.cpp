@@ -1,5 +1,5 @@
 #include "agent_panel.h"
-#include "voice.h"
+#include "voice/voice.h"
 
 #include <shobjidl.h>
 #include <shellapi.h>

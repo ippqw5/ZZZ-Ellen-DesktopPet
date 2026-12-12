@@ -1,11 +1,11 @@
 #pragma once
 
-#include "agent_panel.h"
+#include "agent/agent_panel.h"
 #include "desktop.h"
 #include "desktop_layer.h"
-#include "local_server.h"
+#include "agent/local_server.h"
 #include "ui_window.h"
-#include "voice.h"
+#include "voice/voice.h"
 
 #include <windows.h>
 #include <d3d12.h>

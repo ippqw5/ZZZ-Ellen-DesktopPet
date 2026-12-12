@@ -56,20 +56,18 @@ try {
 # Path resolution (works in both unpacked Release folder and Git repo tools/)
 # ---------------------------------------------------------------------------
 $ScriptDir = $PSScriptRoot
-$IsPortableLayout = (Test-Path (Join-Path $ScriptDir 'zzz-ellen-desktop-pet.exe')) -or
-                    (Test-Path (Join-Path $ScriptDir 'agent_bridge.py'))
+$IsPortableLayout = Test-Path (Join-Path $ScriptDir 'zzz-ellen-desktop-pet.exe') -PathType Leaf
 
+$BridgeDir = $ScriptDir
 if ($IsPortableLayout) {
     $AppRoot = $ScriptDir
     $ToolsDir = Join-Path $AppRoot 'tools'
-    $BridgeDir = $AppRoot
     $DefaultDataDir = Join-Path $AppRoot 'config\ellen'
     $DefaultVenvDir = Join-Path $AppRoot '.venv'
 } else {
     $RepoRoot = Split-Path -Parent $ScriptDir
     $AppRoot = $RepoRoot
     $ToolsDir = $ScriptDir
-    $BridgeDir = $ScriptDir
     $ReleaseDir = Join-Path $RepoRoot 'build\Release'
     if (Test-Path $ReleaseDir) {
         $DefaultDataDir = Join-Path $ReleaseDir 'config\ellen'

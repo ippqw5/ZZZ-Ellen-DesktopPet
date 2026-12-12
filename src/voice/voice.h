@@ -1,7 +1,7 @@
 #pragma once
 
-#include "profile.h"
-#include "scene.h"
+#include "desktop/profile.h"
+#include "scene/scene.h"
 
 #include <array>
 #include <filesystem>

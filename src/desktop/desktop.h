@@ -1,8 +1,8 @@
 #pragma once
 
-#include "character.h"
+#include "characters/character.h"
 #include "profile.h"
-#include "renderer.h"
+#include "render/renderer.h"
 
 namespace zzz {
 enum class DesktopCheck { none, window, voice, seat, agent };

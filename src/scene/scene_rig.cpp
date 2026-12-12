@@ -1,5 +1,5 @@
 #include "scene_rig.h"
-#include "camera.h"
+#include "render/camera.h"
 
 #include <algorithm>
 #include <cmath>

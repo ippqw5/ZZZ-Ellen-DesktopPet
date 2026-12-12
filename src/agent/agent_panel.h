@@ -2,8 +2,8 @@
 
 #include "chat_process.h"
 #include "local_server.h"
-#include "ui_window.h"
-#include "voice_loop.h"
+#include "desktop/ui_window.h"
+#include "voice/voice_loop.h"
 
 #include <atomic>
 #include <chrono>

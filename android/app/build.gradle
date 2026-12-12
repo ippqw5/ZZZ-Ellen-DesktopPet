@@ -5,8 +5,11 @@ plugins {
 def rendererAssets = rootProject.file('renderer/build/assets')
 def sharedKnowledgeDir = rootProject.file('../knowledge')
 def generatedKnowledgeRoot = layout.buildDirectory.dir('generated/ellen-knowledge')
-def bundledOllamaLibs = file('src/main/jniLibs/arm64-v8a')
-def bundledOllamaNotices = file('src/main/assets/ollama-licenses')
+def bundledOllamaDir = rootProject.file('build/generated/ollama')
+def bundledOllamaJni = new File(bundledOllamaDir, 'jniLibs')
+def bundledOllamaLibs = new File(bundledOllamaJni, 'arm64-v8a')
+def bundledOllamaAssets = new File(bundledOllamaDir, 'assets')
+def bundledOllamaNotices = new File(bundledOllamaAssets, 'ollama-licenses')
 def requiredPetAssets = [
     'index.html', 'renderer.js', 'School.glb', 'three-LICENSE.txt',
     'materials/face.png', 'materials/stockings.png', 'materials/metal.png', 'materials/lut.png',
@@ -52,8 +55,9 @@ android {
         }
     }
 
-    sourceSets.main.assets.srcDir(rendererAssets)
-    sourceSets.main.assets.srcDir(generatedKnowledgeRoot)
+    // These inputs are generated. Exclude legacy staging under src/main on existing checkouts.
+    sourceSets.main.assets.setSrcDirs([rendererAssets, generatedKnowledgeRoot, bundledOllamaAssets])
+    sourceSets.main.jniLibs.setSrcDirs([bundledOllamaJni])
 }
 
 dependencies {
@@ -61,7 +65,7 @@ dependencies {
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
 }
 
-def syncSharedKnowledge = tasks.register('syncSharedKnowledge', Copy) {
+def syncSharedKnowledge = tasks.register('syncSharedKnowledge', Sync) {
     from(sharedKnowledgeDir) {
         include 'persona.zh-CN.txt'
         include '*.md'
