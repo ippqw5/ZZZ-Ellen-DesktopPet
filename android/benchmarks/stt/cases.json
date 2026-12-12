@@ -1,0 +1,15 @@
+[
+  {"file": "01-user-example.wav", "group": "中英混读", "text": "Ellen，帮我查一下怪物猎人凌越 DLC。", "terms": ["Ellen", "怪物猎人", "凌越", "DLC"]},
+  {"file": "02-zh-wake-word.wav", "group": "中英混读", "text": "艾莲，帮我查一下怪物猎人荒野的 DLC。", "terms": ["艾莲", "怪物猎人荒野", "DLC"]},
+  {"file": "03-dlc-in-middle.wav", "group": "中英混读", "text": "这个 DLC 什么时候出？", "terms": ["DLC"]},
+  {"file": "04-steam.wav", "group": "中英混读", "text": "去 Steam 查一下怪物猎人荒野。", "terms": ["Steam", "怪物猎人荒野"]},
+  {"file": "05-github-api.wav", "group": "中英混读", "text": "Ellen，在 GitHub 上搜一下 OpenAI API 的示例。", "terms": ["Ellen", "GitHub", "OpenAI", "API"]},
+  {"file": "06-english-wake-word.wav", "group": "纯英文", "text": "Ellen, can you check the DLC on Steam?", "terms": ["Ellen", "DLC", "Steam"]},
+  {"file": "07-english-title.wav", "group": "纯英文", "text": "What is new in Monster Hunter Wilds?", "terms": ["Monster Hunter Wilds"]},
+  {"file": "08-rare-title.wav", "group": "同音专名", "text": "请帮我查一下怪物猎人凌越的更新。", "terms": ["怪物猎人", "凌越"]},
+  {"file": "09-ellen-zh.wav", "group": "同音专名", "text": "艾莲，帮我看一眼屏幕。", "terms": ["艾莲"]},
+  {"file": "10-ailian-literature.wav", "group": "同音专名", "text": "请找一下爱莲说的原文。", "terms": ["爱莲说"]},
+  {"file": "11-zzz.wav", "group": "同音专名", "text": "绳匠，看看绝区零有什么新消息。", "terms": ["绳匠", "绝区零"]},
+  {"file": "12-lift.wav", "group": "普通中文", "text": "仓库的货物靠升降机搬运。", "terms": ["升降机"]},
+  {"file": "13-chinese-control.wav", "group": "普通中文", "text": "帮我查一下今天的更新公告。", "terms": []}
+]

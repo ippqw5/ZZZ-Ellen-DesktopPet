@@ -46,6 +46,8 @@ let idleCameraBounds;
 let dragCameraBounds;
 let appliedPickupWeight = -1;
 let frameRequest = 0;
+let frameObserver = null;
+let firstFrameMs = null;
 let lastFrame;
 let nextFrameAt;
 let idleTime = 0;
@@ -109,6 +111,12 @@ function updateActionWeights(nowSeconds) {
 }
 
 window.ellenPet = {
+  firstFrameMs() {
+    return firstFrameMs;
+  },
+  setFrameObserver(observer) {
+    frameObserver = observer;
+  },
   setPaused(paused) {
     nativePaused = paused;
     if (!paused) {
@@ -333,6 +341,8 @@ function syncAnimation() {
 
 function tick(now) {
   if (lastFrame === undefined || now + 1 >= nextFrameAt) {
+    const observer = frameObserver;
+    const frameStartedMs = observer ? performance.now() : 0;
     const elapsed = lastFrame === undefined ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
     if (lastFrame === undefined || now - nextFrameAt > frameInterval) nextFrameAt = now;
 
@@ -366,6 +376,8 @@ function tick(now) {
     }
 
     render();
+    if (firstFrameMs === null) firstFrameMs = performance.now();
+    observer?.(now, performance.now() - frameStartedMs);
   }
   frameRequest = requestAnimationFrame(tick);
 }

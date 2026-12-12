@@ -47,6 +47,8 @@ final class EllenLlmClient {
         void onDelta(String accumulatedRaw);
         void onComplete(String fullRaw, long elapsedMs);
         void onError(String message);
+
+        default void onOllamaMetrics(JSONObject finalChunk) {}
     }
 
     static final class ActiveCall {
@@ -307,6 +309,7 @@ final class EllenLlmClient {
                             }
                         }
                         if (chunk.optBoolean("done", false)) {
+                            callback.onOllamaMetrics(chunk);
                             break;
                         }
                     } catch (Exception ignored) {

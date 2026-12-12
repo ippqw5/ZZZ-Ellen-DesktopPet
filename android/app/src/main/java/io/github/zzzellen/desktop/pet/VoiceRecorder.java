@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +21,8 @@ final class VoiceRecorder {
     private static final int MIN_SPEECH_FRAMES = 6; // 120 ms
 
     interface Listener {
+        default void onRecordingStarted(long timestampMs) {}
+        default void onVoicedFrame(long timestampMs) {}
         void onLevel(float normalizedRms);
         void onFinished(float[] samples16k, boolean hasSpeech);
         void onError(String message);
@@ -64,6 +67,7 @@ final class VoiceRecorder {
                 return;
             }
             record.startRecording();
+            listener.onRecordingStarted(SystemClock.elapsedRealtime());
 
             List<short[]> chunks = new ArrayList<>();
             short[] frame = new short[FRAME_SAMPLES];
@@ -96,6 +100,7 @@ final class VoiceRecorder {
 
                 double threshold = Math.max(420.0, noiseFloor * 2.4);
                 if (rms > threshold) {
+                    listener.onVoicedFrame(SystemClock.elapsedRealtime());
                     voicedFrames++;
                     silentFramesAfterSpeech = 0;
                     if (voicedFrames >= MIN_SPEECH_FRAMES) {

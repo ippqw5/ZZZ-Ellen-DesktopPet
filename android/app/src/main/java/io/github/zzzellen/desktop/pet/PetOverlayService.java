@@ -336,6 +336,12 @@ public final class PetOverlayService extends Service {
         return status == R.string.pet_visible;
     }
 
+    // Read on the UI thread by the debug benchmark so it samples the live overlay window.
+    static PetWebView activeWindow() {
+        PetOverlayService instance = activeInstance;
+        return instance != null ? instance.pet : null;
+    }
+
     static void observeStatus(Runnable observer) {
         statusObserver = observer;
     }

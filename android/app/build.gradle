@@ -5,6 +5,8 @@ plugins {
 def rendererAssets = rootProject.file('renderer/build/assets')
 def sharedKnowledgeDir = rootProject.file('../knowledge')
 def generatedKnowledgeRoot = layout.buildDirectory.dir('generated/ellen-knowledge')
+def bundledOllamaLibs = file('src/main/jniLibs/arm64-v8a')
+def bundledOllamaNotices = file('src/main/assets/ollama-licenses')
 def requiredPetAssets = [
     'index.html', 'renderer.js', 'School.glb', 'three-LICENSE.txt',
     'materials/face.png', 'materials/stockings.png', 'materials/metal.png', 'materials/lut.png',
@@ -79,6 +81,23 @@ def verifyPetAssets = tasks.register('verifyPetAssets') {
     }
 }
 
+def verifyBundledOllama = tasks.register('verifyBundledOllama') {
+    doLast {
+        def requiredLibs = [
+            'libollama_bin.so', 'libollama_llama_server.so', 'libandroid-spawn.so', 'libc++_shared.so',
+            'libggml.so', 'libggml-base.so', 'libggml-cpu-android_armv8.0_1.so',
+            'libllama.so', 'libllama-common.so', 'libllama-server-impl.so', 'libmtmd.so',
+        ]
+        def missing = requiredLibs.findAll { new File(bundledOllamaLibs, it).length() == 0 }
+        if (new File(bundledOllamaNotices, 'ollama-LICENSE.txt').length() == 0) {
+            missing.add('Ollama license notices')
+        }
+        if (!missing.isEmpty()) {
+            throw new GradleException("Incomplete bundled Ollama (${missing.join(', ')}). Run python android/prepare-bundled-ollama.py from the repository root.")
+        }
+    }
+}
+
 tasks.named('preBuild') {
-    dependsOn(verifyPetAssets, syncSharedKnowledge)
+    dependsOn(verifyPetAssets, verifyBundledOllama, syncSharedKnowledge)
 }

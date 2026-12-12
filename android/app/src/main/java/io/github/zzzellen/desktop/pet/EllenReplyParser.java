@@ -422,6 +422,11 @@ final class EllenReplyParser {
 
             Matcher matcher = SENTENCE_SPLIT.matcher(spokenBody);
             while (matcher.find(spokenOffset)) {
+                // A trailing period after a digit may be the start of a decimal in the next delta.
+                if (!finished && matcher.end() == spokenBody.length() && matcher.group().equals(".")
+                        && matcher.start() > 0 && Character.isDigit(spokenBody.charAt(matcher.start() - 1))) {
+                    break;
+                }
                 String piece = spokenBody.substring(spokenOffset, matcher.end()).trim();
                 spokenOffset = matcher.end();
                 if (!hasSpokenContent(piece)) {

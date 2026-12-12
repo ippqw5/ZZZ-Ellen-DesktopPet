@@ -29,6 +29,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -107,6 +109,10 @@ final class OfflineVoiceEngine {
     interface SpeakCallback {
         void onStatus(String status);
         void onChunkPlaying(int[] lipSyncFrames);
+        default void onFirstPcm(long timestampMs) {}
+        default void onFirstAudioWritten(long timestampMs) {}
+        default void onPlaybackDrained(long timestampMs) {}
+        default void onPlaybackError(String message) {}
         void onComplete(long firstChunkMs, long totalMs, float audioSeconds);
         void onError(String error);
     }
@@ -148,13 +154,16 @@ final class OfflineVoiceEngine {
         final int sampleRate;
         final int[] lipSyncFrames;
         final boolean endOfStream;
+        final SpeakCallback callback;
 
-        AudioChunk(long generation, float[] samples, int sampleRate, int[] lipSyncFrames, boolean endOfStream) {
+        AudioChunk(long generation, float[] samples, int sampleRate, int[] lipSyncFrames, boolean endOfStream,
+                   SpeakCallback callback) {
             this.generation = generation;
             this.samples = samples;
             this.sampleRate = sampleRate;
             this.lipSyncFrames = lipSyncFrames;
             this.endOfStream = endOfStream;
+            this.callback = callback;
         }
     }
 
@@ -184,7 +193,6 @@ final class OfflineVoiceEngine {
     private final BlockingQueue<AudioChunk> playbackQueue = new LinkedBlockingQueue<>();
     private final AtomicBoolean playbackThreadStarted = new AtomicBoolean(false);
     private volatile AudioTrack activeTrack;
-    private volatile SpeakCallback activeSpeakCallback;
     private volatile float speedMultiplier;
     private volatile QualityTier qualityTier;
 
@@ -216,6 +224,7 @@ final class OfflineVoiceEngine {
     }
 
     private OfflineRecognizer recognizer;
+    private Map<String, String> transcriptAliases;
     private OfflineTts tts;
     private final Map<String, EmotionRef> emotionRefs = new HashMap<>();
 
@@ -281,7 +290,7 @@ final class OfflineVoiceEngine {
                     rec.decode(stream);
                     OfflineRecognizerResult result = rec.getResult(stream);
                     String raw = result != null && result.getText() != null ? result.getText().trim() : "";
-                    String text = normalizeEllenTerms(raw);
+                    String text = TranscriptNormalizer.normalize(raw, transcriptAliases());
                     long elapsed = SystemClock.elapsedRealtime() - t0;
                     mainHandler.post(() -> callback.onResult(text, elapsed));
                 } finally {
@@ -296,25 +305,36 @@ final class OfflineVoiceEngine {
     }
 
     void speakAsync(String text, String emotion, SpeakCallback callback) {
+        synthesizeAsync(text, emotion, null, true, callback);
+    }
+
+    void synthesizeAsync(String text, String emotion, QualityTier tier, boolean playAudio, SpeakCallback callback) {
         if (text == null || text.trim().isEmpty()) {
             return;
         }
-        StreamSession session = beginStreamSpeech(callback);
+        StreamSession session = beginStreamSpeech(callback, tier, playAudio);
         session.enqueueSentence(text.trim(), emotion);
         session.finish();
     }
 
     StreamSession beginStreamSpeech(SpeakCallback callback) {
+        return beginStreamSpeech(callback, null, true);
+    }
+
+    StreamSession beginStreamSpeech(SpeakCallback callback, QualityTier tier, boolean playAudio) {
         long gen = activeSpeechGen.incrementAndGet();
         stopPlaybackInternal();
-        activeSpeakCallback = callback;
-        ensurePlaybackThread();
-        return new StreamSession(gen, callback);
+        if (playAudio) {
+            ensurePlaybackThread();
+        }
+        return new StreamSession(gen, callback, tier, playAudio);
     }
 
     final class StreamSession {
         private final long gen;
         private final SpeakCallback callback;
+        private final QualityTier tierOverride;
+        private final boolean playAudio;
         private final long startMs = SystemClock.elapsedRealtime();
         private final AtomicBoolean closed = new AtomicBoolean(false);
         private volatile long firstChunkMs = -1L;
@@ -323,9 +343,11 @@ final class OfflineVoiceEngine {
         private boolean anyEnqueued;
         private boolean failed;
 
-        StreamSession(long gen, SpeakCallback callback) {
+        StreamSession(long gen, SpeakCallback callback, QualityTier tierOverride, boolean playAudio) {
             this.gen = gen;
             this.callback = callback;
+            this.tierOverride = tierOverride;
+            this.playAudio = playAudio;
         }
 
         void enqueueSentence(String text, String emotion) {
@@ -345,7 +367,7 @@ final class OfflineVoiceEngine {
                     anyEnqueued = true;
                     OfflineTts engine = ensureTts();
                     EmotionRef ref = resolveEmotionRef(emo);
-                    QualityTier tier = OfflineVoiceEngine.this.qualityTier;
+                    QualityTier tier = tierOverride != null ? tierOverride : qualityTier;
                     RefClip clip = ref.pick(tier.useFullRef);
                     if (clip == null) {
                         throw new IOException("缺少情绪参考音频：" + emo);
@@ -365,21 +387,24 @@ final class OfflineVoiceEngine {
 
                     sampleRate = engine.sampleRate() > 0 ? engine.sampleRate() : TTS_SAMPLE_RATE;
 
-                    engine.generateWithConfigAndCallback(cleanText, cfg, chunk -> {
+                    engine.generateWithConfigAndCallback(SpokenNumberFormatter.expandNumbers(cleanText), cfg, chunk -> {
                         if (activeSpeechGen.get() != gen) {
                             return 0;
                         }
                         if (chunk != null && chunk.length > 0) {
                             if (firstChunkMs < 0) {
-                                firstChunkMs = SystemClock.elapsedRealtime() - startMs;
+                                long generatedAt = SystemClock.elapsedRealtime();
+                                firstChunkMs = generatedAt - startMs;
+                                if (callback != null) callback.onFirstPcm(generatedAt);
                                 long fc = firstChunkMs;
                                 postStatus(callback, "艾莲正在说话（首块 " + String.format("%.1fs", fc / 1000.0) + "）");
                             }
-                            float[] copy = new float[chunk.length];
-                            System.arraycopy(chunk, 0, copy, 0, chunk.length);
-                            totalSamples += copy.length;
-                            int[] lipFrames = LipSyncAnalyzer.computeFrames(copy, sampleRate, LipSyncAnalyzer.DEFAULT_FPS);
-                            playbackQueue.offer(new AudioChunk(gen, copy, sampleRate, lipFrames, false));
+                            totalSamples += chunk.length;
+                            if (playAudio) {
+                                float[] copy = chunk.clone();
+                                int[] lipFrames = LipSyncAnalyzer.computeFrames(copy, sampleRate, LipSyncAnalyzer.DEFAULT_FPS);
+                                playbackQueue.offer(new AudioChunk(gen, copy, sampleRate, lipFrames, false, callback));
+                            }
                         }
                         return activeSpeechGen.get() == gen ? 1 : 0;
                     });
@@ -407,7 +432,9 @@ final class OfflineVoiceEngine {
                 long totalMs = SystemClock.elapsedRealtime() - startMs;
                 float audioSec = (float) totalSamples / Math.max(1, sampleRate);
                 long fc = firstChunkMs >= 0 ? firstChunkMs : totalMs;
-                playbackQueue.offer(new AudioChunk(gen, new float[0], sampleRate, new int[0], true));
+                if (playAudio) {
+                    playbackQueue.offer(new AudioChunk(gen, new float[0], sampleRate, new int[0], true, callback));
+                }
                 mainHandler.post(() -> {
                     if (activeSpeechGen.get() == gen && callback != null) {
                         callback.onComplete(fc, totalMs, audioSec);
@@ -473,21 +500,24 @@ final class OfflineVoiceEngine {
             if (chunk.generation != activeSpeechGen.get()) {
                 continue;
             }
+            final SpeakCallback cb = chunk.callback;
             if (chunk.endOfStream) {
-                if (track != null) {
+                long drainedAt = -1;
+                boolean wroteTail = false;
+                if (track != null && trackGen == chunk.generation) {
                     try {
                         // Pad 120 ms trailing silence so the audio HAL flushes the final phoneme cleanly.
                         short[] tailSilence = new short[Math.max(1, trackRate / 8)];
                         int written = track.write(tailSilence, 0, tailSilence.length);
-                        if (written > 0) {
-                            totalFramesWritten += written;
-                        }
+                        wroteTail = written == tailSilence.length;
+                        totalFramesWritten += Math.max(0, written);
                         // Wait for buffered audio to finish playing before releasing AudioTrack.
                         long deadline = SystemClock.elapsedRealtime() + 4_000L;
                         while (chunk.generation == activeSpeechGen.get()
                                 && SystemClock.elapsedRealtime() < deadline) {
                             long head = track.getPlaybackHeadPosition() & 0xFFFFFFFFL;
                             if (head >= totalFramesWritten) {
+                                drainedAt = SystemClock.elapsedRealtime();
                                 break;
                             }
                             long remainingMs = ((totalFramesWritten - head) * 1000L) / Math.max(1, trackRate);
@@ -507,6 +537,10 @@ final class OfflineVoiceEngine {
                 }
                 if (chunk.generation == activeSpeechGen.get()) {
                     PetOverlayService.stopDynamicLipSync();
+                    if (cb != null) {
+                        if (wroteTail && drainedAt >= 0) cb.onPlaybackDrained(drainedAt);
+                        else cb.onPlaybackError("AudioTrack did not drain the response");
+                    }
                 }
                 continue;
             }
@@ -547,7 +581,6 @@ final class OfflineVoiceEngine {
 
                 // Trigger 30 Hz lip-sync right as this chunk starts playing
                 final int[] frames = chunk.lipSyncFrames;
-                final SpeakCallback cb = activeSpeakCallback;
                 mainHandler.post(() -> {
                     if (chunk.generation == activeSpeechGen.get()) {
                         PetOverlayService.startDynamicLipSync(frames);
@@ -568,13 +601,19 @@ final class OfflineVoiceEngine {
                     int step = Math.min(2048, pcm16.length - offset);
                     int written = track.write(pcm16, offset, step);
                     if (written <= 0) {
-                        break;
+                        throw new IllegalStateException("AudioTrack write failed: " + written);
+                    }
+                    if (totalFramesWritten == 0 && cb != null) {
+                        cb.onFirstAudioWritten(SystemClock.elapsedRealtime());
                     }
                     offset += written;
                     totalFramesWritten += written;
                 }
             } catch (Throwable t) {
                 Log.e(TAG, "AudioTrack playback error", t);
+                if (cb != null && chunk.generation == activeSpeechGen.get()) {
+                    cb.onPlaybackError("AudioTrack write failed: " + t.getMessage());
+                }
             }
         }
     }
@@ -622,6 +661,7 @@ final class OfflineVoiceEngine {
         File decoder = new File(root, "tts/decoder.int8.onnx");
         File vocoder = new File(root, "tts/vocos_24khz.onnx");
         File lexicon = new File(root, "tts/lexicon.txt");
+        File englishLexicon = new File(root, "tts/lexicon-en-us.txt");
         File tokens = new File(root, "tts/tokens.txt");
         if (!encoder.isFile() || !decoder.isFile() || !vocoder.isFile()
                 || !lexicon.isFile() || !tokens.isFile()) {
@@ -632,7 +672,10 @@ final class OfflineVoiceEngine {
         zv.setEncoder(encoder.getAbsolutePath());
         zv.setDecoder(decoder.getAbsolutePath());
         zv.setVocoder(vocoder.getAbsolutePath());
-        zv.setLexicon(lexicon.getAbsolutePath());
+        // Load the model pack's lexicon last so it keeps any custom pronunciations.
+        zv.setLexicon(englishLexicon.isFile()
+                ? englishLexicon.getAbsolutePath() + "," + lexicon.getAbsolutePath()
+                : lexicon.getAbsolutePath());
         zv.setTokens(tokens.getAbsolutePath());
         zv.setFeatScale(0.1f);
         zv.setTShift(0.5f);
@@ -718,17 +761,19 @@ final class OfflineVoiceEngine {
         return new RefClip(text, wav.sampleRate, wav.samples);
     }
 
-    private static String normalizeEllenTerms(String text) {
-        if (text == null || text.isEmpty()) {
-            return "";
+    private Map<String, String> transcriptAliases() {
+        if (transcriptAliases == null) {
+            transcriptAliases = Collections.emptyMap();
+            File file = new File(appContext.getFilesDir(), "stt-aliases.tsv");
+            if (file.isFile()) {
+                try (var reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+                    transcriptAliases = TranscriptNormalizer.readAliases(reader);
+                } catch (IOException error) {
+                    Log.w(TAG, "Could not read " + file.getName(), error);
+                }
+            }
         }
-        return text
-                .replace("升降", "绳匠")
-                .replace("圣将", "绳匠")
-                .replace("爱莲", "艾莲")
-                .replace("艾连", "艾莲")
-                .replace("圆沙沙", "圆鲨鲨")
-                .replace("绝区灵", "绝区零");
+        return transcriptAliases;
     }
 
     private void postStatus(SpeakCallback cb, String msg) {
