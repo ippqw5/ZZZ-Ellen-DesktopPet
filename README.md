@@ -67,6 +67,17 @@ Windows 版使用 C++20、Slang 和 Direct3D 12，在透明窗口中渲染艾莲
 
 需要 Android 8.0+、ARM64 设备和支持 WebGL 2 的 Android System WebView。校服艾莲支持悬浮窗、四段待机、单指拖拎、双指缩放、事件语音及普通／增强渲染。语音对话支持本地 Ollama。构建、安装和性能基准见 [Android 指南](https://github.com/ippqw5/ZZZ-Ellen-DesktopPet/blob/main/android/README.md)。
 
+## 版本与标签
+
+Windows 和 Android 独立发布。下载时请按平台筛选 [GitHub Releases](https://github.com/ippqw5/ZZZ-Ellen-DesktopPet/releases)。
+
+| 平台 | 版本来源 | Git 标签示例 |
+| --- | --- | --- |
+| Windows | `CMakeLists.txt` 中的 `project(... VERSION ...)` | `windows-v1.1.0` |
+| Android | `android/app/build.gradle` 中的 `versionName` | `android-v1.0.0` |
+
+历史标签 `v1.0.0` 和 `v1.1.0` 均对应 Windows 版。
+
 ## 从源码开发
 
 Windows 构建、便携包打包、资源目录、冒烟验证和源码入口见 [Windows 开发指南](docs/windows-build.md)。从 Releases 的 Windows 便携包取得运行资源。如需重新导出统一站坐模型，可下载 `ellen-blender-scenes.zip`。
