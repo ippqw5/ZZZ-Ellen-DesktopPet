@@ -152,6 +152,14 @@ public final class MainActivity extends Activity {
         findViewById(R.id.btn_attach_photo).setOnClickListener(v -> showImagePickerDialog());
         findViewById(R.id.btn_clear_image).setOnClickListener(v -> clearPendingImage());
 
+        TextView guide = findViewById(R.id.gesture_guide);
+        View instructions = findViewById(R.id.gesture_instructions);
+        guide.setOnClickListener(v -> {
+            boolean expand = instructions.getVisibility() != View.VISIBLE;
+            instructions.setVisibility(expand ? View.VISIBLE : View.GONE);
+            guide.setText(expand ? R.string.hide_guide : R.string.gesture_guide);
+        });
+
         togglePet.setOnClickListener(v -> toggleOverlay());
         schoolOutfit.setOnClickListener(v -> selectAppearance(
                 new PetOverlayService.Appearance(false, appearance.helmet(), appearance.seated())));

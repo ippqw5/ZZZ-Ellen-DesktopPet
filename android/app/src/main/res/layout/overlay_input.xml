@@ -1,0 +1,45 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_card"
+    android:gravity="center_vertical"
+    android:paddingVertical="10dp"
+    android:paddingEnd="10dp"
+    android:paddingStart="2dp">
+
+    <TextView
+        android:id="@+id/close_input"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@android:string/cancel"
+        android:gravity="center"
+        android:text="×"
+        android:textColor="@color/text_secondary"
+        android:textSize="24sp" />
+
+    <EditText
+        android:id="@+id/chat_input"
+        android:layout_width="0dp"
+        android:layout_height="48dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_input"
+        android:hint="@string/chat_input_hint"
+        android:imeOptions="actionSend"
+        android:inputType="textCapSentences"
+        android:paddingHorizontal="14dp"
+        android:singleLine="true"
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_secondary"
+        android:textSize="15sp" />
+
+    <ImageButton
+        android:id="@+id/send_input"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_pill_primary"
+        android:contentDescription="@string/send"
+        android:src="@drawable/ic_send"
+        android:tint="@color/accent_coral_dark" />
+</LinearLayout>

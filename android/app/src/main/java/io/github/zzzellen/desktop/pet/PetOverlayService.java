@@ -1,7 +1,7 @@
 package io.github.zzzellen.desktop.pet;
 
 import android.Manifest;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
@@ -28,7 +28,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.text.InputType;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
@@ -96,7 +97,7 @@ public final class PetOverlayService extends Service {
     private WindowManager.LayoutParams bubbleParams;
     private LinearLayout actionDock;
     private WindowManager.LayoutParams dockParams;
-    private AlertDialog inputDialog;
+    private Dialog inputDialog;
     private PetVoicePlayer voice;
     private boolean dragVoiceTriggered;
     private boolean longPressTriggered;
@@ -731,21 +732,11 @@ public final class PetOverlayService extends Service {
         if (inputDialog != null || !canShowPet()) {
             return;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(
-                windowContext, android.R.style.Theme_DeviceDefault_Dialog_Alert);
-        EditText input = new EditText(builder.getContext());
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        input.setHint(R.string.chat_input_hint);
-
-        int padding = Math.round(24 * density);
-        AlertDialog dialog = builder
-                .setTitle(R.string.chat_title)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.send, null)
-                .create();
-        dialog.setView(input, padding, 0, padding, 0);
+        Dialog dialog = new Dialog(windowContext, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        dialog.setContentView(R.layout.overlay_input);
+        dialog.setCanceledOnTouchOutside(true);
+        EditText input = dialog.findViewById(R.id.chat_input);
+        dialog.findViewById(R.id.close_input).setOnClickListener(v -> dialog.dismiss());
         dialog.setOnDismissListener(d -> inputDialog = null);
 
         Runnable send = () -> {
@@ -766,6 +757,11 @@ public final class PetOverlayService extends Service {
 
         Window window = dialog.getWindow();
         window.setType(overlayType);
+        int inset = Math.round(12 * density);
+        window.setBackgroundDrawable(new InsetDrawable(new ColorDrawable(Color.TRANSPARENT), inset));
+        window.setGravity(Gravity.BOTTOM);
+        window.setDimAmount(0.25f);
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         input.requestFocus();
@@ -777,7 +773,7 @@ public final class PetOverlayService extends Service {
             return;
         }
         inputDialog = dialog;
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> send.run());
+        dialog.findViewById(R.id.send_input).setOnClickListener(v -> send.run());
     }
 
     private void triggerOverlayScreenshot() {

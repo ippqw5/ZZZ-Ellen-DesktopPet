@@ -126,19 +126,23 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
+            <Button
+                android:id="@+id/gesture_guide"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
-                android:lineSpacingExtra="2dp"
-                android:paddingEnd="12dp"
-                android:text="@string/instructions"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/bg_pill_secondary"
+                android:stateListAnimator="@null"
+                android:text="@string/gesture_guide"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/toggle_pet"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="40dp"
                 android:background="@drawable/bg_pill_primary"
                 android:clickable="true"
@@ -152,6 +156,17 @@
                 android:textColor="@color/accent_coral_dark"
                 android:textSize="14sp" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/gesture_instructions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:lineSpacingExtra="4dp"
+            android:text="@string/instructions"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:visibility="gone" />
 
         <View
             android:layout_width="match_parent"
