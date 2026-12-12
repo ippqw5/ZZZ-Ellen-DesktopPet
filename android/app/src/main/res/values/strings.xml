@@ -9,6 +9,7 @@
     <string name="action_dock_input">Type a message</string>
     <string name="overlay_input_failed">Couldn’t open the text box</string>
     <string name="bubble_enabled">Show bubbles</string>
+    <string name="render_mode">Render</string>
     <string name="render_standard">Standard</string>
     <string name="render_enhanced">Enhanced</string>
     <string name="render_standard_description">Standard rendering</string>
@@ -94,4 +95,11 @@
     <string name="debug_stt_test">Test Offline STT</string>
     <string name="screen_service_label">Ellen Joe (Screen Look)</string>
     <string name="screen_service_desc">Captures a single screenshot only when you ask Ellen to look at your screen. Does not read UI nodes or keystrokes.</string>
+    <string name="school_uniform">Uniform</string>
+    <string name="maid_outfit">Maid</string>
+    <string name="standing_pose">Stand</string>
+    <string name="seated_pose">Sit</string>
+    <string name="watermelon_helmet">Helmet</string>
+    <string name="outfit_label">Outfit</string>
+    <string name="pose_label">Pose</string>
 </resources>

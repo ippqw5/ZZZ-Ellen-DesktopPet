@@ -27,8 +27,10 @@ final class PetWebView extends WebView {
 
     private boolean paused;
     private boolean held;
+    private float yaw, pitch;
     private boolean enhancedRendering = true;
     private String motion = "auto";
+    private PetOverlayService.Appearance appearance = new PetOverlayService.Appearance(false, false, false);
 
     PetWebView(Context context, Runnable onFailure, Consumer<String> onIdleChanged) {
         super(context);
@@ -94,6 +96,17 @@ final class PetWebView extends WebView {
         syncRendererMotion();
     }
 
+    void setCamera(float yaw, float pitch) {
+        this.yaw = yaw;
+        this.pitch = pitch;
+        evaluateJavascript("window.ellenPet && window.ellenPet.setCamera(" + yaw + "," + pitch + ")", null);
+    }
+
+    void setAppearance(PetOverlayService.Appearance appearance) {
+        this.appearance = appearance;
+        syncRendererAppearance();
+    }
+
     void startLipSync(String voiceId) {
         if (voiceId == null || !voiceId.matches("[A-Za-z0-9_-]+")) {
             return;
@@ -137,6 +150,11 @@ final class PetWebView extends WebView {
         evaluateJavascript("window.ellenPet && window.ellenPet.setMotion && window.ellenPet.setMotion('" + motion + "')", null);
     }
 
+    private void syncRendererAppearance() {
+        evaluateJavascript("window.ellenPet && window.ellenPet.setAppearance("
+                + appearance.maid() + "," + appearance.helmet() + "," + appearance.seated() + ")", null);
+    }
+
     private final class NativeBridge {
         private final Consumer<String> onIdleChanged;
 
@@ -170,7 +188,9 @@ final class PetWebView extends WebView {
                 String mimeType = switch (path) {
                     case "/assets/pet/index.html" -> "text/html";
                     case "/assets/pet/renderer.js" -> "text/javascript";
-                    case "/assets/pet/School.glb" -> "model/gltf-binary";
+                    case "/assets/pet/School.glb", "/assets/pet/Maid.glb",
+                            "/assets/pet/School-Seated.glb", "/assets/pet/Maid-Seated.glb",
+                            "/assets/pet/watermelon_helmet.glb" -> "model/gltf-binary";
                     case "/assets/pet/voices/lipsync.json" -> "application/json";
                     default -> MATERIAL_PNG.matcher(path).matches() ? "image/png" : null;
                 };
@@ -203,6 +223,8 @@ final class PetWebView extends WebView {
             syncRendererHeld();
             syncRendererMode();
             syncRendererMotion();
+            syncRendererAppearance();
+            setCamera(yaw, pitch);
         }
 
         @Override

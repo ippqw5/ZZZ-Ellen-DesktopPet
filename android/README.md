@@ -1,6 +1,6 @@
 # 艾莲桌宠 Android 版
 
-校服艾莲以 3D 悬浮窗显示在其他应用上层。四段站立待机（`campus` / `relaxed` / `thinking` / `curious`）、拎起和尾巴、裙摆的 VRM 0.x 弹簧骨骼随 APK 提供。普通模式使用轻量材质，增强模式使用冷色阴影、丝袜与金属 MatCap、脸部 SDF、LUT 和描边。渲染和事件语音可离线运行，锁屏或熄屏时暂停，解锁后恢复。
+艾莲以 3D 悬浮窗显示在其他应用上层。四段站立待机（`campus` / `relaxed` / `thinking` / `curious`）、拎起和尾巴、裙摆的 VRM 0.x 弹簧骨骼随 APK 提供。普通模式使用轻量材质，增强模式使用冷色阴影、丝袜与金属 MatCap、脸部 SDF、LUT 和描边。渲染和事件语音可离线运行，锁屏或熄屏时暂停，解锁后恢复。
 
 [使用](#使用) · [构建与安装](#构建与安装) · [对话与语音](#对话与语音) · [源码与基准](#源码与基准)
 
@@ -8,8 +8,8 @@
 
 1. 在 Android 8.0+ 的 ARM64 设备上打开「艾莲桌宠」。系统 WebView 需支持 WebGL 2。
 2. 轻触「允许悬浮窗」，允许艾莲桌宠在其他应用上层显示。返回后轻触「显示艾莲」。
-3. 单指拖动可拎起并移动艾莲，双指捏合可在 `0.55×`–`2.0×` 间缩放，轻触可触发事件语音并同步口型。浮窗范围以外的触摸由下方应用接收。
-4. 在主界面开关「事件语音」或切换「普通 / 增强」渲染。位置、缩放、语音开关和渲染模式会自动保存。
+3. 单指拖动可拎起并移动艾莲，双指捏合可在 `0.55×`–`2.0×` 间缩放，轻触可触发事件语音并同步口型。双指滑动可旋转视角，双指轻点回正。浮窗范围以外的触摸由下方应用接收。
+4. 在主界面开关「事件语音」或切换「普通 / 增强」渲染。轻触「校服」「女仆装」换装，轻触「站立」「坐下」切换姿势，用「西瓜头」开关控制头盔。位置、缩放、视角、服装、姿势、头盔、语音开关和渲染模式会自动保存。
 5. 在主界面或通知栏轻触「隐藏艾莲」关闭悬浮窗。Android 13 及以上可在首次显示时授予通知权限，启用通知栏按钮。
 
 在「设置与调试 → 版本信息」查看 APK 版本、作者和仓库，或检查 Android 正式版更新。
@@ -18,7 +18,7 @@
 
 需要 JDK 17、Android SDK Platform 35、Build-Tools 35.0.0、Node.js 22+ 和 Python 3.8+。设置 `JAVA_HOME` 和 `ANDROID_HOME`，并把 SDK 的 `platform-tools` 加入 `PATH`。
 
-- 将 Windows 便携包的 `assets/` 放在仓库根目录，或把其绝对路径传给渲染资源构建命令。渲染器使用 `ellen/models/standing/School.glb`、校服材质贴图、脸部光照图、丝袜与金属 MatCap 以及 `ellen/voices/`。色彩 LUT 随源码提供。
+- 将 Windows 便携包的 `assets/` 放在仓库根目录，或把其绝对路径传给渲染资源构建命令。渲染器使用 `ellen/models/standing/` 和 `ellen/models/classroom/` 下的 `School.glb`、`Maid.glb`，以及 `ellen/models/accessories/watermelon_helmet.glb`、女仆装与校服材质贴图、脸部光照图、丝袜与金属 MatCap 以及 `ellen/voices/`。色彩 LUT 随源码提供。
 - 将 `sherpa-onnx-static-link-onnxruntime-2.0.4.aar` 放到 `android/app/libs/`。[下载 sherpa-onnx v2.0.4 Android AAR](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar)
 
 从仓库根目录用 PowerShell 构建。

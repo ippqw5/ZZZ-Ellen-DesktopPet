@@ -166,28 +166,94 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Switch
-                android:id="@+id/toggle_voice"
+            <TextView
                 android:layout_width="0dp"
+                android:layout_weight="0.85"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="16dp"
-                android:layout_weight="1"
-                android:minHeight="44dp"
-                android:switchPadding="6dp"
-                android:text="@string/voice_enabled"
+                android:text="@string/render_mode"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
 
-            <Switch
-                android:id="@+id/toggle_bubble"
+            <Button
+                android:id="@+id/render_standard"
+                android:contentDescription="@string/render_standard_description"
+                style="@style/EllenPetOption"
+                android:text="@string/render_standard" />
+
+            <Button
+                android:id="@+id/render_enhanced"
+                android:contentDescription="@string/render_enhanced_description"
+                style="@style/EllenPetOption"
+                android:text="@string/render_enhanced" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
                 android:layout_width="0dp"
+                android:layout_weight="0.85"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:minHeight="44dp"
-                android:switchPadding="6dp"
-                android:text="@string/bubble_enabled"
+                android:text="@string/outfit_label"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/outfit_school"
+                style="@style/EllenPetOption"
+                android:text="@string/school_uniform" />
+
+            <Button
+                android:id="@+id/outfit_maid"
+                style="@style/EllenPetOption"
+                android:text="@string/maid_outfit" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_weight="0.85"
+                android:layout_height="wrap_content"
+                android:text="@string/pose_label"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/pose_standing"
+                style="@style/EllenPetOption"
+                android:text="@string/standing_pose" />
+
+            <Button
+                android:id="@+id/pose_seated"
+                style="@style/EllenPetOption"
+                android:text="@string/seated_pose" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Switch
+                android:id="@+id/toggle_bubble"
+                style="@style/EllenPetSwitch"
+                android:text="@string/bubble_enabled" />
+
+            <Switch
+                android:id="@+id/toggle_voice"
+                style="@style/EllenPetSwitch"
+                android:text="@string/voice_enabled" />
+
         </LinearLayout>
 
         <LinearLayout
@@ -198,54 +264,13 @@
 
             <Switch
                 android:id="@+id/toggle_action_dock"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="16dp"
-                android:layout_weight="1"
-                android:minHeight="44dp"
-                android:switchPadding="6dp"
-                android:text="@string/action_dock_enabled"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+                style="@style/EllenPetSwitch"
+                android:text="@string/action_dock_enabled" />
 
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/render_standard"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_inactive"
-                    android:clickable="true"
-                    android:contentDescription="@string/render_standard_description"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:minHeight="32dp"
-                    android:text="@string/render_standard"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/render_enhanced"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:clickable="true"
-                    android:contentDescription="@string/render_enhanced_description"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:minHeight="32dp"
-                    android:text="@string/render_enhanced"
-                    android:textColor="@color/accent_coral_dark"
-                    android:textSize="12sp" />
-            </LinearLayout>
+            <Switch
+                android:id="@+id/accessory_helmet"
+                style="@style/EllenPetSwitch"
+                android:text="@string/watermelon_helmet" />
         </LinearLayout>
     </LinearLayout>
 

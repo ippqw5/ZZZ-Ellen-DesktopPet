@@ -1,4 +1,4 @@
-// Forward WebGL version of the School materials in shaders/ellen.slang.
+// Forward WebGL version of the outfit materials in shaders/ellen.slang.
 // Color arithmetic is linear. The character LUT is applied before the directional rim.
 uniform sampler2D controlN;
 uniform sampler2D controlM;
@@ -68,19 +68,42 @@ int slotIndex(float id) {
   return ZZZ_ATLAS * 5 + (id >= 0.8 ? 0 : id >= 0.6 ? 1 : id >= 0.4 ? 2 : id >= 0.2 ? 3 : 4);
 }
 
-vec3 mappedNormal(vec3 normal, vec2 normalXY, vec2 texUv) {
+void tangentFrame(vec3 normal, vec2 texUv, out vec3 tangent, out vec3 bitangent) {
   vec3 dPdx = dFdx(zzzViewPosition);
   vec3 dPdy = dFdy(zzzViewPosition);
   vec2 dUdx = dFdx(texUv);
   vec2 dUdy = dFdy(texUv);
   vec3 q1 = cross(dPdy, normal);
   vec3 q2 = cross(normal, dPdx);
-  vec3 tangent = q1 * dUdx.x + q2 * dUdy.x;
-  vec3 bitangent = q1 * dUdx.y + q2 * dUdy.y;
+  tangent = q1 * dUdx.x + q2 * dUdy.x;
+  bitangent = q1 * dUdx.y + q2 * dUdy.y;
   float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-12));
-  float nz = sqrt(saturate(1.0 - dot(normalXY, normalXY)));
-  return normalize((tangent * normalXY.x + bitangent * normalXY.y) * scale + normal * nz);
+  tangent *= scale;
+  bitangent *= scale;
 }
+
+vec3 mappedNormal(vec3 normal, vec2 normalXY, vec3 tangent, vec3 bitangent) {
+  float nz = sqrt(saturate(1.0 - dot(normalXY, normalXY)));
+  return normalize(tangent * normalXY.x + bitangent * normalXY.y + normal * nz);
+}
+
+#if ZZZ_MAID == 1 && ZZZ_STOCKINGS == 1
+vec3 shadeMaidStockings(vec3 base, vec3 normal, vec2 fabricV, float mask) {
+  // Map the sheen along the projected weave so it follows the knee and calf as they bend.
+  float lengthV = length(fabricV);
+  vec2 along = fabricV / max(lengthV, 1e-4);
+  vec2 weaveNormal = vec2(dot(normal.xy, vec2(along.y, -along.x)), dot(normal.xy, along));
+  vec2 viewNormal = mix(normal.xy, weaveNormal, smoothstep(0.1, 0.35, lengthV));
+  float vx = clamp(viewNormal.x * 1.10, -0.96, 0.96);
+  vec2 capUv = (vec2(vx, viewNormal.y) * 0.5 + 0.5) * 0.5;
+  vec4 cap = texture2D(matcapSocks, vec2(capUv.x, 1.0 - capUv.y));
+  float facing = saturate(1.0 - abs(vx));
+  vec3 sheen = cap.rgb * 0.72 * vec3(0.96, 0.80, 0.77);
+  float wrap = mix(0.60, 1.0, pow(facing, 0.75));
+  return mix(base * mix(0.78, 1.0, facing), sheen * wrap, saturate(mask * cap.a))
+      * vec3(0.96, 0.94, 0.96);
+}
+#endif
 
 vec3 matcapOverlay(vec3 base, vec3 cap, float burst, float weight) {
   vec3 c = mix(vec3(0.5), saturate((cap - 0.5) * burst + cap), saturate(weight));
@@ -99,40 +122,58 @@ vec3 shadeBody(vec3 albedo, vec2 uv, vec3 normal, out vec3 rim) {
   vec3 a = texture2D(controlA, uv).rgb;
   int slot = slotIndex(m.r);
   bool skin = slot == 0;
-  bool stockings = slot == 5 && ZZZ_STOCKINGS == 1;
-  bool hair = slot == 9;
-  bool loafer = slot == 12 && m.b > 0.25;
-  bool leather = slot == 8;
+  const bool maid = ZZZ_MAID == 1;
+  // Body atlas 2 encodes stockings in M.r [0.2, 0.4) on Maid and [0.8, 1] on School.
+  bool stockingSlot = slot == (maid ? 8 : 5);
+  bool schoolStockings = !maid && stockingSlot && ZZZ_STOCKINGS == 1;
+  bool hair = !maid && slot == 9;
+  bool loafer = !maid && slot == 12 && m.b > 0.25;
+  bool leather = slot == (maid ? 7 : 8);
   bool softBand = slot == 0 || slot == 2 || slot == 3 || slot == 14;
 
-  vec3 mapped = mappedNormal(normal, (n.rg * 2.0 - 1.0) * (skin ? 0.45 : 0.80), uv);
+  vec3 tangent, bitangent;
+  tangentFrame(normal, uv, tangent, bitangent);
+  vec2 normalXY = n.rg * 2.0 - 1.0;
+  vec3 mapped = mappedNormal(normal, normalXY * (skin ? 0.45 : 0.80), tangent, bitangent);
   float ndotl = dot(mapped, bodyLight);
-  float light = ndotl + (n.b - 0.5) * 2.9 - (stockings ? 0.16 : 0.0);
+  float light = ndotl + (n.b - 0.5) * 2.9 - (schoolStockings ? 0.16 : 0.0);
   float width = softBand ? 0.18 : 0.09;
   float shallow = smoothstep(-0.18 - width, -0.18 + width, light);
   float lit = smoothstep(0.24 - width, 0.24 + width, light);
-  vec3 ramp = mix(mix(linearTint(shadowColors[slot]), linearTint(shallowColors[slot]), shallow), white, lit);
+  vec3 slotShadow = linearTint(maid && stockingSlot ? vec3(.859,.757,.776) : shadowColors[slot]);
+  vec3 slotShallow = linearTint(maid && stockingSlot ? vec3(.960,.889,.865) : shallowColors[slot]);
+  vec3 ramp = mix(mix(slotShadow, slotShallow, shallow), white, lit);
   vec3 lightTint = mix(mix(shadowTint, vec3(0.800, 0.720, 0.7484), shallow), keyTint, lit);
 
   vec2 matcapUv = vec2(0.5 + mapped.x * 0.5, 0.5 - mapped.y * 0.5);
   vec3 base = albedo;
   vec3 specTint = linearTint(specularColors[slot]);
-  if (stockings) {
+  float metalMatcap = maid && slot == 5 ? 0.68 : leather ? 0.0 : metalMatcapStrength[slot];
+  if (schoolStockings) {
     // The top-down stocking MatCap puts the silk highlight in the center of the leg.
     vec4 cap = texture2D(matcapSocks, vec2(matcapUv.x * 0.5, 0.5 + matcapUv.y * 0.5));
     base = mix(base, pow(max(cap.rgb, 0.0), vec3(1.24)) * 0.94 * vec3(.945,.784,.757),
         saturate(a.b * cap.a * 0.78));
-  } else if (metalMatcapStrength[slot] > 0.0) {
+  } else if (metalMatcap > 0.0) {
     float metal = saturate(m.g * 3.0);
     vec3 cap = texture2D(matcapMetal, matcapUv).rgb * specTint;
-    base = matcapOverlay(base, cap, 0.35 + 0.45 * metal, a.b * metalMatcapStrength[slot] * (0.45 + 0.35 * metal));
+    base = matcapOverlay(base, cap, 0.35 + 0.45 * metal, a.b * metalMatcap * (0.45 + 0.35 * metal));
   }
-  if (stockings || slot != 5) {
-    base = terminatorSaturation(base, ndotl, skin ? 0.32 : hair ? 0.28 : stockings ? 0.30 : 0.22);
+  if (schoolStockings || !stockingSlot) {
+    base = terminatorSaturation(base, ndotl, skin ? 0.32 : hair ? 0.28 : schoolStockings ? 0.30 : 0.22);
   }
 
-  float metal = skin || slot == 5 ? 0.0 : m.g;
+  float metal = skin || stockingSlot ? 0.0 : m.g;
   vec3 color = base * (1.0 - 0.96 * metal) * (ramp * lightTint + ambientFloor);
+#if ZZZ_MAID == 1 && ZZZ_STOCKINGS == 1
+  if (stockingSlot) {
+    // The Maid stocking N/M/A maps are the same source images as Maid body atlas 2.
+    vec3 sockLight = mix(slotShadow * shadowTint, keyTint, lit) + ambientFloor * 0.65;
+    vec3 sockBase = albedo * mix(0.72, 0.96, lit) * sockLight;
+    vec3 sockNormal = mappedNormal(normal, normalXY, tangent, bitangent);
+    color = shadeMaidStockings(sockBase, sockNormal, bitangent.xy, a.b);
+  }
+#endif
   vec3 halfVector = normalize((hair ? hairLight : bodyLight) + toEye);
   float ndoth = saturate(dot(mapped, halfVector));
   float grazing = 1.0 - saturate(mapped.z);
@@ -156,8 +197,8 @@ vec3 shadeBody(vec3 albedo, vec2 uv, vec3 normal, out vec3 rim) {
     float raw = pow(ndoth, exp2(mix(9.4, 4.8, rough)));
     float crisp = mix(raw, smoothstep(0.16, 0.34, raw), 0.65);
     color += vec3(.76,.88,1.0) * crisp * saturate(m.b * 3.0 + 0.40) *
-        (specularStrength[slot] * 4.2) * specKeyTint * saturate(ndotl * 1.6 + 0.30);
-  } else if (!skin && slot != 5) {
+        ((maid ? 0.24 : specularStrength[slot]) * 4.2) * specKeyTint * saturate(ndotl * 1.6 + 0.30);
+  } else if (!skin && !stockingSlot) {
     float rough = clamp(1.0 - a.g, 0.10, 0.94);
     float r2 = rough * rough;
     float a2 = r2 * r2;
@@ -172,12 +213,12 @@ vec3 shadeBody(vec3 albedo, vec2 uv, vec3 normal, out vec3 rim) {
   }
 
   vec3 cool = vec3(.702529,.674118,.749020);
-  vec3 rimTint = stockings ? mix(cool, vec3(.92,.90,.95), lit) :
+  vec3 rimTint = schoolStockings ? mix(cool, vec3(.92,.90,.95), lit) :
       mix(base * 0.55 + vec3(.10,.11,.14), mix(cool, vec3(1.0,.875,.850), lit), 0.72);
-  float rimScale = skin ? 0.18 : hair ? 0.34 : stockings ? 0.42 : slot == 5 ? 0.18 : loafer || leather ? 0.22 : 0.28;
+  float rimScale = skin ? 0.18 : hair ? 0.34 : schoolStockings ? 0.42 : stockingSlot ? 0.18 : loafer || leather ? 0.22 : 0.28;
   float gate = smoothstep(-0.08, 0.62, ndotl) * smoothstep(-0.38, 0.05, mapped.y);
   // The forward pass has no screen-space depth buffer. Keep the smooth directional component.
-  rim = rimTint * rimScale * gate * pow(grazing, stockings ? 2.6 : 2.8);
+  rim = rimTint * rimScale * gate * pow(grazing, schoolStockings ? 2.6 : 2.8);
   return color;
 }
 #endif
@@ -197,7 +238,10 @@ vec3 shadeFace(vec3 albedo, vec2 uv, vec3 normal) {
 vec3 shadeSchool(vec3 albedo, vec2 uv) {
 #if ZZZ_OUTLINE == 1
   #if ZZZ_KIND == 4
-    vec3 tint = outlineColors[slotIndex(texture2D(controlM, uv).r)];
+    int slot = slotIndex(texture2D(controlM, uv).r);
+    vec3 tint = outlineColors[slot];
+    if (ZZZ_MAID == 1 && slot == 8) tint = vec3(.28,.26,.32);
+    if (ZZZ_MAID == 1 && slot == 7) tint = vec3(.22,.22,.28);
   #else
     vec3 tint = vec3(.68,.48,.46);
   #endif

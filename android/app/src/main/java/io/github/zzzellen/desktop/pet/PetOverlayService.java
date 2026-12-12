@@ -62,6 +62,9 @@ public final class PetOverlayService extends Service {
     static final String ENHANCED_RENDERING = "enhanced_rendering";
     static final String ACTION_DOCK_ENABLED = "action_dock_enabled";
     private static final String BUBBLE_ENABLED = "bubble_enabled";
+    private static final String MAID_OUTFIT = "maid_outfit";
+    private static final String WATERMELON_HELMET = "watermelon_helmet";
+    private static final String SEATED = "seated";
     private static final float BASE_HEIGHT_DP = 240f;
     private static final float ASPECT = 0.6f;
     private static final float MIN_SCALE = 0.55f;
@@ -111,6 +114,11 @@ public final class PetOverlayService extends Service {
     private boolean pinching;
     private int pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
     private int pinchPointer1 = MotionEvent.INVALID_POINTER_ID;
+    private enum Gesture { UNDECIDED, ZOOM, ORBIT }
+    private Gesture gesture;
+    private boolean twoFingerGesture;
+    private float yaw, pitch;
+    private float startYaw, startPitch;
     private float pinchStartSpan;
     private float pinchStartScale;
     private float pinchStartMidX;
@@ -197,6 +205,26 @@ public final class PetOverlayService extends Service {
     static boolean isEnhancedRendering(Context context) {
         return context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(ENHANCED_RENDERING, true);
+    }
+
+    record Appearance(boolean maid, boolean helmet, boolean seated) {}
+
+    static Appearance getAppearance(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return new Appearance(prefs.getBoolean(MAID_OUTFIT, false),
+                prefs.getBoolean(WATERMELON_HELMET, false), prefs.getBoolean(SEATED, false));
+    }
+
+    static void setAppearance(Context context, Appearance appearance) {
+        context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putBoolean(MAID_OUTFIT, appearance.maid())
+                .putBoolean(WATERMELON_HELMET, appearance.helmet())
+                .putBoolean(SEATED, appearance.seated())
+                .apply();
+        PetOverlayService instance = activeInstance;
+        if (instance != null && instance.pet != null) {
+            instance.pet.setAppearance(appearance);
+        }
     }
 
     static boolean isActionDockEnabled(Context context) {
@@ -597,6 +625,10 @@ public final class PetOverlayService extends Service {
         });
         pet.setOnTouchListener(this::moveOverlay);
         pet.setEnhancedRendering(preferences.getBoolean(ENHANCED_RENDERING, true));
+        yaw = preferences.getFloat("camera_yaw", 0);
+        pitch = preferences.getFloat("camera_pitch", 0);
+        pet.setCamera(yaw, pitch);
+        pet.setAppearance(getAppearance(this));
         pet.setMotion(activeMotion);
         pet.setPetPaused(!canShowPet());
         resizeOverlay();
@@ -955,8 +987,12 @@ public final class PetOverlayService extends Service {
         float y1 = pointerRawY(event, index1);
         pinchPointer0 = event.getPointerId(index0);
         pinchPointer1 = event.getPointerId(index1);
-        pinchStartSpan = Math.max((float) Math.hypot(x1 - x0, y1 - y0), 24f * density);
+        pinchStartSpan = Math.max((float) Math.hypot(x1 - x0, y1 - y0), 1f);
         pinchStartScale = scale;
+        gesture = Gesture.UNDECIDED;
+        twoFingerGesture = true;
+        startYaw = yaw;
+        startPitch = pitch;
         pinchStartMidX = (x0 + x1) * 0.5f;
         pinchStartMidY = (y0 + y1) * 0.5f;
         pinchStartCenterX = params.x + params.width * 0.5f;
@@ -982,6 +1018,22 @@ public final class PetOverlayService extends Service {
         float span = (float) Math.hypot(x1 - x0, y1 - y0);
         float midX = (x0 + x1) * 0.5f;
         float midY = (y0 + y1) * 0.5f;
+
+        float dx = midX - pinchStartMidX;
+        float dy = midY - pinchStartMidY;
+        if (gesture == Gesture.UNDECIDED) {
+            double travel = Math.hypot(dx, dy);
+            float spread = Math.abs(span - pinchStartSpan);
+            if (Math.max(travel, spread) < touchSlop) return;
+            // Keep the first deliberate motion locked until a finger lifts.
+            gesture = spread > travel ? Gesture.ZOOM : Gesture.ORBIT;
+        }
+        if (gesture == Gesture.ORBIT) {
+            yaw = (startYaw - dx / density * 0.015f) % (float) (2 * Math.PI);
+            pitch = Math.max(-0.45f, Math.min(0.85f, startPitch + dy / density * 0.009f));
+            pet.setCamera(yaw, pitch);
+            return;
+        }
 
         Point space = usableArea();
         float targetScale = clampScale(pinchStartScale * (span / pinchStartSpan));
@@ -1012,6 +1064,7 @@ public final class PetOverlayService extends Service {
     private boolean moveOverlay(View view, MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
+                twoFingerGesture = false;
                 originX = pointerRawX(event, 0);
                 originY = pointerRawY(event, 0);
                 originWindowX = params.x;
@@ -1039,7 +1092,7 @@ public final class PetOverlayService extends Service {
                 }
                 if (pinching && event.getPointerCount() >= 2) {
                     updatePinch(event);
-                } else if (!pinching && event.getPointerCount() == 1) {
+                } else if (!twoFingerGesture && event.getPointerCount() == 1) {
                     int dx = Math.round(pointerRawX(event, 0) - originX);
                     int dy = Math.round(pointerRawY(event, 0) - originY);
                     boolean movedPastSlop = Math.hypot(dx, dy) > touchSlop;
@@ -1068,6 +1121,11 @@ public final class PetOverlayService extends Service {
                 int remaining = event.getPointerCount() - 1;
                 if (pinching) {
                     if (remaining < 2) {
+                        if (gesture == Gesture.UNDECIDED && event.getPointerCount() == 2
+                                && event.getEventTime() - event.getDownTime() < 300) {
+                            yaw = pitch = 0;
+                            pet.setCamera(yaw, pitch);
+                        }
                         int next = liftedIndex == 0 ? 1 : 0;
                         pinching = false;
                         pinchPointer0 = MotionEvent.INVALID_POINTER_ID;
@@ -1154,6 +1212,8 @@ public final class PetOverlayService extends Service {
             editor.putFloat(POSITION_Y, (float) params.y / maxY);
         }
         editor.putFloat(SCALE, scale);
+        editor.putFloat("camera_yaw", yaw);
+        editor.putFloat("camera_pitch", pitch);
         editor.apply();
     }
 

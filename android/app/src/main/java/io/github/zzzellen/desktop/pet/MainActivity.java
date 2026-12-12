@@ -50,6 +50,12 @@ public final class MainActivity extends Activity {
     private Switch actionDockToggle;
     private TextView renderStandard;
     private TextView renderEnhanced;
+    private TextView schoolOutfit;
+    private TextView maidOutfit;
+    private TextView standingPose;
+    private TextView seatedPose;
+    private Switch watermelonHelmet;
+    private PetOverlayService.Appearance appearance;
     private TextView emotionBadge;
     private ScrollView chatScroll;
     private LinearLayout chatContainer;
@@ -122,6 +128,11 @@ public final class MainActivity extends Activity {
         actionDockToggle = findViewById(R.id.toggle_action_dock);
         renderStandard = findViewById(R.id.render_standard);
         renderEnhanced = findViewById(R.id.render_enhanced);
+        schoolOutfit = findViewById(R.id.outfit_school);
+        maidOutfit = findViewById(R.id.outfit_maid);
+        standingPose = findViewById(R.id.pose_standing);
+        seatedPose = findViewById(R.id.pose_seated);
+        watermelonHelmet = findViewById(R.id.accessory_helmet);
         emotionBadge = findViewById(R.id.emotion_badge);
         chatScroll = findViewById(R.id.chat_scroll);
         chatContainer = findViewById(R.id.chat_container);
@@ -142,6 +153,17 @@ public final class MainActivity extends Activity {
         findViewById(R.id.btn_clear_image).setOnClickListener(v -> clearPendingImage());
 
         togglePet.setOnClickListener(v -> toggleOverlay());
+        schoolOutfit.setOnClickListener(v -> selectAppearance(
+                new PetOverlayService.Appearance(false, appearance.helmet(), appearance.seated())));
+        maidOutfit.setOnClickListener(v -> selectAppearance(
+                new PetOverlayService.Appearance(true, appearance.helmet(), appearance.seated())));
+        standingPose.setOnClickListener(v -> selectAppearance(
+                new PetOverlayService.Appearance(appearance.maid(), appearance.helmet(), false)));
+        seatedPose.setOnClickListener(v -> selectAppearance(
+                new PetOverlayService.Appearance(appearance.maid(), appearance.helmet(), true)));
+        watermelonHelmet.setOnClickListener(v -> selectAppearance(
+                new PetOverlayService.Appearance(appearance.maid(), watermelonHelmet.isChecked(), appearance.seated())));
+        refreshAppearance(PetOverlayService.getAppearance(this));
 
         voiceToggle.setChecked(PetOverlayService.isVoiceEnabled(this));
         voiceToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
@@ -231,6 +253,21 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void selectAppearance(PetOverlayService.Appearance next) {
+        if (next.equals(appearance)) return;
+        PetOverlayService.setAppearance(this, next);
+        refreshAppearance(next);
+    }
+
+    private void refreshAppearance(PetOverlayService.Appearance next) {
+        appearance = next;
+        styleChip(schoolOutfit, !appearance.maid());
+        styleChip(maidOutfit, appearance.maid());
+        styleChip(standingPose, !appearance.seated());
+        styleChip(seatedPose, appearance.seated());
+        watermelonHelmet.setChecked(appearance.helmet());
+    }
+
     private void selectRenderMode(boolean enhanced) {
         PetOverlayService.setEnhancedRendering(this, enhanced);
         refreshRenderModeButtons(enhanced);
@@ -242,6 +279,7 @@ public final class MainActivity extends Activity {
     }
 
     private static void styleChip(TextView chip, boolean active) {
+        chip.setSelected(active);
         chip.setBackgroundResource(active ? R.drawable.bg_chip_active : R.drawable.bg_chip_inactive);
         chip.setTextColor(Color.parseColor(active ? "#2B141D" : "#B8A8BE"));
         chip.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);

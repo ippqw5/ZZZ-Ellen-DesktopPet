@@ -3,12 +3,13 @@
     <string name="app_name">艾莲·乔</string>
     <string name="title">艾莲·乔</string>
     <string name="subtitle">维多利亚家政 · 3D 桌宠</string>
-    <string name="instructions">轻触互动 · 长按语音 · 单指拎起 · 双指缩放</string>
+    <string name="instructions">轻触互动 · 长按语音\n单指拎起 · 双指缩放\n双指滑动转视角 · 轻点回正</string>
     <string name="voice_enabled">事件语音</string>
     <string name="action_dock_enabled">快捷按钮</string>
     <string name="action_dock_input">输入</string>
     <string name="overlay_input_failed">无法打开输入框</string>
     <string name="bubble_enabled">显示气泡</string>
+    <string name="render_mode">渲染</string>
     <string name="render_standard">普通</string>
     <string name="render_enhanced">增强</string>
     <string name="render_standard_description">普通渲染</string>
@@ -94,4 +95,11 @@
     <string name="debug_stt_test">测试离线 STT</string>
     <string name="screen_service_label">艾莲·乔（看屏幕截屏）</string>
     <string name="screen_service_desc">仅在您主动让艾莲查看当前屏幕时截取一帧画面用于问答，不读取输入内容或后台监控。</string>
+    <string name="school_uniform">校服</string>
+    <string name="maid_outfit">女仆装</string>
+    <string name="standing_pose">站立</string>
+    <string name="seated_pose">坐下</string>
+    <string name="watermelon_helmet">西瓜头</string>
+    <string name="outfit_label">服装</string>
+    <string name="pose_label">姿势</string>
 </resources>

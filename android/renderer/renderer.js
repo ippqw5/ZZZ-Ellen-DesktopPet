@@ -1,13 +1,15 @@
 import {
   AnimationMixer,
   Box3,
+  DirectionalLight,
+  HemisphereLight,
   OrthographicCamera,
   Scene,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { loadSchoolShading } from './school-shading.js';
+import { loadOutfitShading } from './school-shading.js';
 import { createSpringBones } from './spring-bones.js';
 
 const frameInterval = 1000 / 30;
@@ -20,11 +22,19 @@ const vowelMorphNames = ['あ', 'い', 'う', 'え', 'お'];
 const canvas = document.querySelector('canvas');
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
 const scene = new Scene();
-const blinkMeshes = [];
-const mouthMeshes = [];
+const loader = new GLTFLoader();
+const light = new DirectionalLight(0xffffff, 1.5);
+light.position.set(1, 3, -4);
+scene.add(light, new HemisphereLight(0xfff6ed, 0x909bb6, 1.5));
 
 let renderer;
-let avatar;
+let outfit;
+let loadingOutfit = false;
+let helmetAsset;
+let requestedMaid = false;
+let requestedHelmet = false;
+let requestedSeat = false;
+let seatTime = 0;
 let mixer;
 let idleActions = [];
 let activeIdleSlot = 0;
@@ -35,15 +45,12 @@ let dragAction;
 let springBones;
 let springAccumulator = 0;
 let springInitialized = false;
-let shading;
 let lipSyncData = { fps: 30, clips: {} };
 let lipSyncClip = null;
 let lipSyncStartMs = 0;
 const currentMouth = [0, 0, 0, 0, 0];
-let idleCameraPos;
-let dragCameraPos;
-let idleCameraBounds;
-let dragCameraBounds;
+let cameraYaw = 0;
+let cameraPitch = 0;
 let appliedPickupWeight = -1;
 let frameRequest = 0;
 let frameObserver = null;
@@ -128,6 +135,7 @@ window.ellenPet = {
   setHeld(nextHeld) {
     const next = Boolean(nextHeld);
     if (held === next) return;
+    if (next && outfit?.seat.model.visible) setSeatTime(0);
     updateActionWeights(idleTime);
     pickupStartWeight = pickupWeight;
     pickupStartTime = idleTime;
@@ -158,10 +166,22 @@ window.ellenPet = {
   },
   setEnhancedRendering(enabled) {
     enhancedRendering = Boolean(enabled);
-    if (shading) {
-      shading.setEnhanced(enhancedRendering);
-      if (renderer && avatar) render();
+    if (outfit) {
+      outfit.shading.setEnhanced(enhancedRendering);
+      render();
     }
+  },
+  setCamera(yaw, pitch) {
+    cameraYaw = yaw;
+    cameraPitch = pitch;
+    applyCameraFraming();
+  },
+  setAppearance(maid, helmet, seated) {
+    requestedMaid = Boolean(maid);
+    requestedHelmet = Boolean(helmet);
+    requestedSeat = Boolean(seated);
+    if (outfit) applyHelmet();
+    if (helmetAsset) refreshOutfit().catch(showLoadError);
   },
   setMotion(name) {
     if (!name || name === 'auto') {
@@ -178,18 +198,33 @@ window.ellenPet = {
 document.addEventListener('visibilitychange', syncAnimation);
 window.addEventListener('resize', resize);
 
+function activeRig() {
+  return outfit.seat.model.visible ? outfit.seat : outfit.standing;
+}
+
 function applyCameraFraming() {
-  if (!idleCameraBounds || !dragCameraBounds) return;
+  if (!outfit) return;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width === 0 || height === 0) return;
 
+  const rig = activeRig();
   const w = pickupWeight;
-  camera.position.lerpVectors(idleCameraPos, dragCameraPos, w);
+  const fit = rig === outfit.seat ? rig.fit : rig.idleFit[Number(requestedHelmet)];
+  const drag = rig === outfit.seat ? fit : rig.dragFit[Number(requestedHelmet)];
+  // Reproject the cached pose bounds, including the chair and tail, at the new angle.
+  const bounds = fit.clone();
+  bounds.min.lerp(drag.min, w);
+  bounds.max.lerp(drag.max, w);
+  const center = bounds.getCenter(new Vector3());
+  const offset = new Vector3(0.50, 0.22, -4);
+  const elevation = Math.atan2(offset.y, Math.hypot(offset.x, offset.z)) + cameraPitch;
+  offset.setFromSphericalCoords(offset.length(), Math.PI / 2 - elevation,
+      Math.atan2(offset.x, offset.z) + cameraYaw);
+  camera.position.copy(center).add(offset);
+  camera.lookAt(center);
   camera.updateMatrixWorld();
-
-  const boundsX = idleCameraBounds.x + (dragCameraBounds.x - idleCameraBounds.x) * w;
-  const boundsY = idleCameraBounds.y + (dragCameraBounds.y - idleCameraBounds.y) * w;
+  const { x: boundsX, y: boundsY } = bounds.applyMatrix4(camera.matrixWorldInverse).getSize(new Vector3());
   const aspect = width / height;
   const halfHeight = Math.max(boundsY / 0.92, boundsX / (aspect * 0.90)) / 2;
   camera.left = -halfHeight * aspect;
@@ -201,103 +236,176 @@ function applyCameraFraming() {
 }
 
 function resize() {
-  if (!idleCameraBounds) return;
-
+  if (!outfit) return;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width === 0 || height === 0) return;
 
   applyCameraFraming();
   renderer.setSize(width, height, false);
-  renderer.getDrawingBufferSize(shading.viewport);
+  renderer.getDrawingBufferSize(outfit.shading.viewport);
   render();
 }
 
-function configureAvatar(model) {
-  model.traverse((object) => {
-    if (!object.isSkinnedMesh) return;
+function configureRig(asset, seated) {
+  const model = asset.scene;
+  const head = model.getObjectByName('頭');
+  const morphs = [];
+  let face;
 
-    // The skin and its tail move outside the bind-pose bounds during the idle.
-    object.frustumCulled = false;
+  model.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh) return;
+    // The tail can move outside the bind-pose bounds.
+    mesh.frustumCulled = false;
+    if (/^(Studio )?颜$/.test(mesh.material.name)) face = mesh;
 
-    const blinkIndex = object.morphTargetDictionary?.['まばたき'];
-    if (blinkIndex !== undefined) {
-      blinkMeshes.push({ influences: object.morphTargetInfluences, blinkIndex });
-    }
-    const vowelIndices = vowelMorphNames.map((name) => object.morphTargetDictionary?.[name]);
-    if (vowelIndices.some((idx) => idx !== undefined)) {
-      mouthMeshes.push({ influences: object.morphTargetInfluences, vowelIndices });
-    }
+    const indices = mesh.morphTargetDictionary ?? {};
+    const fits = Object.keys(indices).filter((name) => name.startsWith('Seated_'));
+    morphs.push({
+      influences: mesh.morphTargetInfluences,
+      blink: indices['まばたき'],
+      vowels: vowelMorphNames.map((name) => indices[name]),
+      helmetUpper: indices.HelmetUpper,
+      helmetMouth: indices.HelmetMouth,
+      fitX: indices[fits[0]],
+      fitY: indices[fits[1]],
+    });
   });
+
+  const helmet = helmetAsset.scene.clone();
+  // The standing VRM and the exported seated rig use different head-local axes.
+  if (seated) helmet.rotation.x = -Math.PI / 2;
+  else helmet.rotation.y = Math.PI;
+  head.add(helmet);
+  if (face) {
+    model.updateMatrixWorld(true);
+    const vertex = new Vector3();
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < face.geometry.attributes.position.count; i++) {
+      face.getVertexPosition(i, vertex);
+      head.worldToLocal(face.localToWorld(vertex));
+      min = Math.min(min, vertex.x);
+      max = Math.max(max, vertex.x);
+    }
+    helmet.scale.setScalar(Math.max(0.85, Math.min(1.15, (max - min) / 0.1554)));
+  }
+
+  return { model, morphs, helmet };
 }
 
-function computeSkinnedBounds(model) {
+function computeBounds(model) {
   model.updateMatrixWorld(true);
   const box = new Box3();
-  model.traverse((object) => {
-    if (!object.isSkinnedMesh) return;
-    object.computeBoundingBox();
-    if (object.boundingBox) {
-      box.union(object.boundingBox.clone().applyMatrix4(object.matrixWorld));
-    }
+  model.traverseVisible((mesh) => {
+    if (!mesh.isMesh) return;
+    if (mesh.isSkinnedMesh) mesh.computeBoundingBox();
+    else if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    box.union((mesh.boundingBox ?? mesh.geometry.boundingBox).clone().applyMatrix4(mesh.matrixWorld));
   });
-  return box.isEmpty() ? new Box3().setFromObject(model) : box;
+  return box;
 }
 
-function fitCameraPose(model, basePosition) {
-  camera.position.copy(basePosition);
-  camera.updateMatrixWorld();
-  const bounds = computeSkinnedBounds(model);
-  bounds.applyMatrix4(camera.matrixWorldInverse);
-  const frameCenter = bounds.getCenter(new Vector3());
-  camera.translateX(frameCenter.x);
-  camera.translateY(frameCenter.y);
-  camera.updateMatrixWorld();
-  return {
-    position: camera.position.clone(),
-    bounds: bounds.getSize(new Vector3()),
-  };
-}
+function fitStandingRig(rig) {
+  function fitPose() {
+    rig.helmet.visible = false;
+    const bare = computeBounds(rig.model);
+    rig.helmet.visible = true;
+    const equipped = computeBounds(rig.model);
+    return [bare, equipped];
+  }
 
-function fitCamera(model) {
-  const initialBounds = computeSkinnedBounds(model);
-  const center = initialBounds.getCenter(new Vector3());
-  // The standing VRM faces -Z. A slight turn gives the tail some depth.
-  const basePosition = center.clone().add(new Vector3(0.50, 0.22, -4));
-  camera.position.copy(basePosition);
-  camera.lookAt(center);
-  camera.updateMatrixWorld();
-
-  const idleFit = fitCameraPose(model, basePosition);
-  idleCameraPos = idleFit.position;
-  idleCameraBounds = idleFit.bounds;
-
+  rig.idleFit = fitPose();
   // Sample the lifted pose so the raised tail stays unclipped during drags.
   for (const action of idleActions) action.setEffectiveWeight(0);
   dragAction.setEffectiveWeight(1);
   mixer.update(0.35);
-  const dragFit = fitCameraPose(model, basePosition);
-  dragCameraPos = dragFit.position;
-  dragCameraBounds = dragFit.bounds;
-  // Slightly pad drag vertical bounds for tail swing.
-  dragCameraBounds.y *= 1.06;
+  rig.dragFit = fitPose();
+  for (const frame of rig.dragFit) {
+    const padding = (frame.max.y - frame.min.y) * 0.03;
+    frame.min.y -= padding;
+    frame.max.y += padding;
+  }
 
   dragAction.reset().setEffectiveWeight(0).play();
   for (let i = 0; i < idleActions.length; i++) {
     idleActions[i].reset().setEffectiveWeight(i === 0 ? 1 : 0).play();
   }
-  activeIdleSlot = 0;
   mixer.update(0);
-  camera.position.copy(idleCameraPos);
-  camera.updateMatrixWorld();
+}
+
+function sampleSeat(rig, time) {
+  rig.action.time = time;
+  rig.mixer.update(0);
+  // The classroom exporter stores cloth shape-key weights in a helper node's translation.
+  const { x, y } = rig.clothWeights.position;
+  for (const { influences, fitX, fitY } of rig.morphs) {
+    if (fitX !== undefined) influences[fitX] = x;
+    if (fitY !== undefined) influences[fitY] = y;
+  }
+  for (const prop of rig.lollipop) prop.visible = time >= rig.duration;
+}
+
+function configureSeat(asset) {
+  const rig = configureRig(asset, true);
+  // The classroom rig faces +Z, opposite the standing VRM.
+  rig.model.rotation.y = Math.PI;
+  rig.mixer = new AnimationMixer(rig.model);
+  const clip = asset.animations.find(({ name }) => name === 'classroom_transition');
+  rig.action = rig.mixer.clipAction(clip).play();
+  rig.action.paused = true;
+  rig.duration = clip.duration;
+  rig.clothWeights = rig.model.getObjectByName('Ellen_Morph_Weights');
+  rig.lollipop = ['White_lollipop_stick', 'Cherry_lollipop'].map((name) => rig.model.getObjectByName(name));
+
+  // Frame the whole path and chair with a fixed view so sitting doesn't look like a camera zoom.
+  const bounds = new Box3();
+  for (let i = 0; i <= 6; i++) {
+    sampleSeat(rig, rig.duration * i / 6);
+    bounds.union(computeBounds(rig.model));
+  }
+  rig.fit = bounds;
+  sampleSeat(rig, 0);
+  rig.model.visible = false;
+  return rig;
+}
+
+function setSeatTime(time) {
+  const { seat, standing } = outfit;
+  const visible = time > 0;
+  const changed = seat.model.visible !== visible;
+  seatTime = time;
+  seat.model.visible = visible;
+  standing.model.visible = !visible;
+  if (visible) sampleSeat(seat, time);
+  if (changed) {
+    springInitialized = false;
+    applyCameraFraming();
+  }
+}
+
+function applyHelmet() {
+  outfit.standing.helmet.visible = requestedHelmet;
+  outfit.seat.helmet.visible = requestedHelmet;
+  outfit.shading.setHelmet(requestedHelmet);
+  applyCameraFraming();
 }
 
 function advancePose(delta, resetSprings) {
   idleTime += delta;
+  // A drag temporarily uses the standing rig. The selected seat pose returns after release.
+  if (!held && pickupWeight <= 1e-4 && (requestedSeat || seatTime > 0)) {
+    const { duration } = outfit.seat;
+    const time = requestedSeat ? Math.min(duration, seatTime + delta) : Math.max(0, seatTime - delta);
+    if (time !== seatTime) setSeatTime(time);
+    if (seatTime > 0) return;
+  }
+
+  const { model } = outfit.standing;
   springBones.resetToRest();
   updateActionWeights(idleTime);
   mixer.update(delta);
-  avatar.updateMatrixWorld(true);
+  model.updateMatrixWorld(true);
   springBones.step(resetSprings ? 0 : delta, pickupWeight, resetSprings);
 }
 
@@ -325,7 +433,7 @@ function stepSimulation(elapsed) {
 
 function render() {
   scene.updateMatrixWorld();
-  shading.updateHead(camera);
+  activeRig().updateHead(camera);
   renderer.render(scene, camera);
 }
 
@@ -352,7 +460,6 @@ function tick(now) {
 
     const blinkPhase = idleTime % 4.6;
     const blink = Math.max(0, 1 - Math.abs(blinkPhase - 4.4) / 0.11);
-    for (const { influences, blinkIndex } of blinkMeshes) influences[blinkIndex] = blink;
 
     const targetMouth = [0, 0, 0, 0, 0];
     if (lipSyncClip) {
@@ -369,9 +476,14 @@ function tick(now) {
       currentMouth[i] += (targetMouth[i] - currentMouth[i]) * mouthLerp;
       if (currentMouth[i] < 0.002) currentMouth[i] = 0;
     }
-    for (const { influences, vowelIndices } of mouthMeshes) {
+    const upper = requestedHelmet ? 1 - 0.70 * blink : 0;
+    const mouth = requestedHelmet ? Math.max(0, 1 - Math.max(...currentMouth) * 2.5) : 0;
+    for (const { influences, blink: blinkIndex, vowels, helmetUpper, helmetMouth } of activeRig().morphs) {
+      if (blinkIndex !== undefined) influences[blinkIndex] = blink;
+      if (helmetUpper !== undefined) influences[helmetUpper] = upper;
+      if (helmetMouth !== undefined) influences[helmetMouth] = mouth;
       for (let i = 0; i < 5; i++) {
-        if (vowelIndices[i] !== undefined) influences[vowelIndices[i]] = currentMouth[i];
+        if (vowels[i] !== undefined) influences[vowels[i]] = currentMouth[i];
       }
     }
 
@@ -382,68 +494,110 @@ function tick(now) {
   frameRequest = requestAnimationFrame(tick);
 }
 
+function releaseModel(model) {
+  model.removeFromParent();
+  const resources = new Set();
+  model.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    resources.add(mesh.geometry);
+    resources.add(mesh.material);
+    if (mesh.material.map) resources.add(mesh.material.map);
+    if (mesh.isSkinnedMesh) resources.add(mesh.skeleton);
+  });
+  for (const resource of resources) resource.dispose();
+}
+
+function showOutfit(maid, asset, seatAsset, shading) {
+  if (outfit) {
+    outfit.shading.dispose();
+    for (const rig of [outfit.standing, outfit.seat]) {
+      // Both helmet clones share the accessory asset.
+      rig.helmet.removeFromParent();
+      releaseModel(rig.model);
+    }
+  }
+
+  const standing = configureRig(asset, false);
+  springBones = createSpringBones(standing.model, asset.parser.json.extras?.vrmSpringBones);
+  const clips = new Map(asset.animations.map((clip) => [clip.name, clip]));
+  mixer = new AnimationMixer(standing.model);
+  idleActions = idleClipNames.map((name, i) =>
+    mixer.clipAction(clips.get(name)).setEffectiveWeight(i === 0 ? 1 : 0).play());
+  dragAction = mixer.clipAction(clips.get('drag')).setEffectiveWeight(0).play();
+  activeIdleSlot = 0;
+  manualBlendFromSlot = -1;
+  mixer.update(0);
+  fitStandingRig(standing);
+
+  const seat = configureSeat(seatAsset);
+  outfit = { maid, standing, seat, shading };
+  scene.add(standing.model, seat.model);
+  standing.updateHead = shading.apply(standing.model);
+  seat.updateHead = shading.apply(seat.model);
+  shading.setEnhanced(enhancedRendering);
+  applyHelmet();
+  if (seatTime > 0) setSeatTime(Math.min(seatTime, seat.duration));
+
+  springAccumulator = 0;
+  springInitialized = !seat.model.visible;
+  if (springInitialized) {
+    advancePose(0, true);
+    // Start with the tail and skirt settled in the current standing pose.
+    for (let i = 0; i < 18; i++) {
+      springBones.resetToRest();
+      mixer.update(0);
+      standing.model.updateMatrixWorld(true);
+      springBones.step(springStep, pickupWeight, false);
+    }
+  }
+  resize();
+  syncAnimation();
+}
+
+async function refreshOutfit() {
+  if (loadingOutfit) return;
+  loadingOutfit = true;
+  try {
+    while (outfit?.maid !== requestedMaid) {
+      const maid = requestedMaid;
+      const name = maid ? 'Maid' : 'School';
+      const [asset, seatAsset, shading] = await Promise.all([
+        loader.loadAsync(name + '.glb'),
+        loader.loadAsync(name + '-Seated.glb'),
+        loadOutfitShading(maid),
+      ]);
+      if (maid === requestedMaid) {
+        showOutfit(maid, asset, seatAsset, shading);
+      } else {
+        shading.dispose();
+        releaseModel(asset.scene);
+        releaseModel(seatAsset.scene);
+      }
+    }
+  } finally {
+    loadingOutfit = false;
+  }
+}
+
 async function start() {
   renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3));
   renderer.setClearColor(0, 0);
 
-  const [asset, schoolShading, lipSync] = await Promise.all([
-    new GLTFLoader().loadAsync('School.glb'),
-    loadSchoolShading(),
+  const [helmet, lipSync] = await Promise.all([
+    loader.loadAsync('watermelon_helmet.glb'),
     fetch('voices/lipsync.json').then((res) => (res.ok ? res.json() : null)).catch(() => null),
   ]);
-  shading = schoolShading;
-  if (lipSync && lipSync.clips) lipSyncData = lipSync;
-  const clipsByName = new Map(asset.animations.map((clip) => [clip.name, clip]));
-  const idleClips = idleClipNames.map((name) => {
-    const clip = clipsByName.get(name);
-    if (!clip) throw new Error('The ' + name + ' idle is missing from School.glb.');
-    return clip;
-  });
-  const drag = clipsByName.get('drag');
-  if (!drag) throw new Error('The drag animation is missing from School.glb.');
-
-  avatar = asset.scene;
-  configureAvatar(avatar);
-  scene.add(avatar);
-
-  // Capture VRM spring bone rest transforms before playing animations.
-  const springSpec = asset.userData?.vrmSpringBones
-    ?? avatar.userData?.vrmSpringBones
-    ?? asset.parser?.json?.extras?.vrmSpringBones;
-  springBones = createSpringBones(avatar, springSpec);
-
-  mixer = new AnimationMixer(avatar);
-  idleActions = idleClips.map((clip, index) => {
-    const action = mixer.clipAction(clip);
-    action.setEffectiveWeight(index === 0 ? 1 : 0).play();
-    return action;
-  });
-  dragAction = mixer.clipAction(drag);
-  dragAction.setEffectiveWeight(0).play();
-  activeIdleSlot = 0;
-  mixer.update(0);
-
-  fitCamera(avatar);
-  // Settle spring bones on the opening pose so skirt and tail start naturally draped.
-  advancePose(0, true);
-  for (let i = 0; i < 18; i++) {
-    springBones.resetToRest();
-    mixer.update(0);
-    avatar.updateMatrixWorld(true);
-    springBones.step(springStep, 0, false);
-  }
-  springInitialized = true;
-
-  shading.apply(avatar);
-  shading.setEnhanced(enhancedRendering);
-  resize();
-  syncAnimation();
+  helmetAsset = helmet;
+  if (lipSync?.clips) lipSyncData = lipSync;
+  await refreshOutfit();
 }
 
-start().catch((error) => {
-  console.error('Could not start the Ellen renderer.', error);
+function showLoadError(error) {
+  console.error('Could not load the Ellen renderer.', error);
   const status = document.querySelector('#error');
   status.textContent = 'Ellen could not load.';
   status.hidden = false;
-});
+}
+
+start().catch(showLoadError);

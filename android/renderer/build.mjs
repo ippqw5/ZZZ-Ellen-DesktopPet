@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -11,118 +11,188 @@ import sharp from 'sharp';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const { values } = parseArgs({ options: { assets: { type: 'string' } } });
 const assets = values.assets ? resolve(values.assets) : resolve(here, '../../assets');
-const sourceModel = resolve(assets, 'ellen/models/standing/School.glb');
 const output = resolve(here, 'build/assets/pet');
 
 const io = new NodeIO().registerExtensions([KHRMaterialsUnlit]);
-const source = await io.readAsJSON(sourceModel).catch((error) => {
-  if (error.code === 'ENOENT') throw new Error('Missing standing school model: ' + sourceModel);
-  throw error;
-});
+const outfits = [
+  { model: 'School', pickupMargin: 0.02, maps: ['EllenOnCampus_Body_1', 'EllenOnCampus_Body_2', 'EllenOnCampus_Body_3'] },
+  { model: 'Maid', pickupMargin: 0.045, maps: ['Ellen_Body_Map1', 'Ellen_Body_Map2'] },
+];
+const standingClips = ['campus', 'relaxed', 'thinking', 'curious', 'drag'];
+const seatClip = 'classroom_transition';
+const faceMorphs = ['まばたき', 'あ', 'い', 'う', 'え', 'お'];
+const helmetMorphs = {
+  HelmetUpper: { '困る': 0.85, '上': 0.15, '眼角下': 0.70, 'びっくり右': 0.55, 'びっくり左': 0.55 },
+  HelmetMouth: { '▲': 0.58, '口横狭め': 0.70, '口角下げ': 0.18 },
+};
 
-// Preserve attribution and spring bone physics from the source VRM while exporting a standard glTF.
-const sourceVrm = source.json.extensions?.VRM;
-const vrmMeta = sourceVrm?.meta;
-const sourceNodes = source.json.nodes ?? [];
-const sourceSprings = sourceVrm?.secondaryAnimation;
-const vrmSpringBones = sourceSprings ? {
-  pickupMargin: 0.02,
-  colliderGroups: (sourceSprings.colliderGroups ?? []).map((group) => ({
-    node: sourceNodes[group.node]?.name ?? '',
-    colliders: (group.colliders ?? []).map((collider) => ({
-      offset: [
-        collider.offset?.x ?? 0,
-        collider.offset?.y ?? 0,
-        -(collider.offset?.z ?? 0),
-      ],
-      radius: collider.radius ?? 0,
-    })),
-  })),
-  boneGroups: (sourceSprings.boneGroups ?? []).map((group) => ({
-    comment: group.comment ?? '',
-    center: group.center >= 0 ? (sourceNodes[group.center]?.name ?? null) : null,
-    gravity: [
-      (group.gravityDir?.x ?? 0) * (group.gravityPower ?? 0),
-      (group.gravityDir?.y ?? -1) * (group.gravityPower ?? 0),
-      -(group.gravityDir?.z ?? 0) * (group.gravityPower ?? 0),
-    ],
-    stiffness: group.stiffiness ?? 1,
-    drag: group.dragForce ?? 0.4,
-    radius: group.hitRadius ?? 0.02,
-    colliderGroups: group.colliderGroups ?? [],
-    bones: (group.bones ?? []).map((index) => sourceNodes[index]?.name ?? '').filter(Boolean),
-  })),
-} : null;
-delete source.json.extensions?.VRM;
-source.json.extensionsUsed = source.json.extensionsUsed?.filter((name) => name !== 'VRM');
-const avatar = await io.readJSON(source);
-const root = avatar.getRoot();
-const rootExtras = { ...root.getExtras() };
-if (vrmMeta) rootExtras.sourceVrmMeta = vrmMeta;
-if (vrmSpringBones) rootExtras.vrmSpringBones = vrmSpringBones;
-root.setExtras(rootExtras);
-
-const animations = root.listAnimations();
-const keptAnimations = new Set(['campus', 'relaxed', 'thinking', 'curious', 'drag']);
-for (const name of keptAnimations) {
-  if (!animations.some((animation) => animation.getName() === name)) {
-    throw new Error('The ' + name + ' animation is missing from ' + sourceModel);
-  }
-}
-for (const animation of animations) {
-  if (!keptAnimations.has(animation.getName())) animation.dispose();
+function preserveVrm(source, pickupMargin) {
+  const vrm = source.json.extensions?.VRM;
+  if (!vrm) return;
+  const nodes = source.json.nodes ?? [];
+  const springs = vrm.secondaryAnimation;
+  source.json.extras = {
+    ...source.json.extras,
+    sourceVrmMeta: vrm.meta,
+    vrmSpringBones: springs && {
+      pickupMargin,
+      colliderGroups: (springs.colliderGroups ?? []).map((group) => ({
+        node: nodes[group.node]?.name ?? '',
+        colliders: (group.colliders ?? []).map((collider) => ({
+          offset: [
+            collider.offset?.x ?? 0,
+            collider.offset?.y ?? 0,
+            -(collider.offset?.z ?? 0),
+          ],
+          radius: collider.radius ?? 0,
+        })),
+      })),
+      boneGroups: (springs.boneGroups ?? []).map((group) => ({
+        comment: group.comment ?? '',
+        center: group.center >= 0 ? (nodes[group.center]?.name ?? null) : null,
+        gravity: [
+          (group.gravityDir?.x ?? 0) * (group.gravityPower ?? 0),
+          (group.gravityDir?.y ?? -1) * (group.gravityPower ?? 0),
+          -(group.gravityDir?.z ?? 0) * (group.gravityPower ?? 0),
+        ],
+        stiffness: group.stiffiness ?? 1,
+        drag: group.dragForce ?? 0.4,
+        radius: group.hitRadius ?? 0.02,
+        colliderGroups: group.colliderGroups ?? [],
+        bones: (group.bones ?? []).map((index) => nodes[index]?.name ?? '').filter(Boolean),
+      })),
+    },
+  };
+  delete source.json.extensions.VRM;
+  source.json.extensionsUsed = source.json.extensionsUsed?.filter((name) => name !== 'VRM');
 }
 
-const keptMorphs = new Set(['まばたき', 'あ', 'い', 'う', 'え', 'お']);
-for (const mesh of root.listMeshes()) {
+function trimMorphs(document, mesh) {
   const extras = mesh.getExtras();
-  const sourceNames = extras.targetNames ?? [];
-  const keptIndices = [];
-  const keptNames = [];
-  for (let i = 0; i < sourceNames.length; i++) {
-    if (keptMorphs.has(sourceNames[i])) {
-      keptIndices.push(i);
-      keptNames.push(sourceNames[i]);
-    }
-  }
-  const keptSet = new Set(keptIndices);
+  const names = extras.targetNames ?? [];
+  const retained = names.map((name, i) => faceMorphs.includes(name) || name.startsWith('Seated_') ? i : -1)
+    .filter((i) => i >= 0);
+  const composites = Object.entries(helmetMorphs).map(([name, terms]) => ({
+    name,
+    terms: Object.entries(terms).map(([morph, weight]) => [names.indexOf(morph), weight])
+      .filter(([index]) => index >= 0),
+  })).filter(({ terms }) => terms.length);
+  const combinedIndices = new Set(composites.flatMap(({ terms }) => terms.map(([i]) => i)));
+  const kept = new Set([...retained, ...combinedIndices]);
   const weights = mesh.getWeights();
-  mesh.setExtras({ ...extras, targetNames: keptNames });
-  mesh.setWeights(weights.length ? keptIndices.map((i) => weights[i] ?? 0) : []);
+  mesh.setExtras({ ...extras, targetNames: [...retained.map((i) => names[i]), ...composites.map(({ name }) => name)] });
+  if (weights.length) mesh.setWeights([...retained.map((i) => weights[i] ?? 0), ...composites.map(() => 0)]);
 
   for (const primitive of mesh.listPrimitives()) {
-    // Keep only blink + vowel lip-sync morphs and vertices referenced by this draw.
-    for (const [index, target] of primitive.listTargets().entries()) {
-      if (!keptSet.has(index)) target.dispose();
+    const targets = primitive.listTargets();
+    for (const [i, target] of targets.entries()) {
+      if (!kept.has(i)) target.dispose();
     }
-    const buffer = primitive.getIndices().getBuffer();
+    const buffer = primitive.getAttribute('POSITION').getBuffer();
     compactPrimitive(primitive);
     primitive.getIndices().setBuffer(buffer);
+    // Bake the two expression groups to limit the morph texture size in WebGL.
+    for (const { name, terms } of composites) {
+      const composite = document.createPrimitiveTarget().setName(name);
+      for (const semantic of ['POSITION', 'NORMAL']) {
+        const sources = terms.map(([i, weight]) => [targets[i].getAttribute(semantic)?.getArray(), weight])
+          .filter(([values]) => values);
+        if (!sources.length) continue;
+        const values = new Float32Array(sources[0][0].length);
+        for (const [source, weight] of sources) {
+          for (let i = 0; i < values.length; i++) values[i] += source[i] * weight;
+        }
+        composite.setAttribute(semantic, document.createAccessor().setType('VEC3').setArray(values).setBuffer(buffer));
+      }
+      primitive.addTarget(composite);
+    }
+    for (const i of combinedIndices) targets[i].dispose();
   }
 }
-for (const material of root.listMaterials()) {
-  material.getBaseColorTextureInfo()?.setMinFilter(TextureInfo.MinFilter.LINEAR_MIPMAP_LINEAR);
+
+async function requireModel(path) {
+  await access(path).catch((error) => {
+    if (error.code === 'ENOENT') throw new Error('Missing Android model: ' + path + '. Specify the asset root with --assets.');
+    throw error;
+  });
 }
 
-await avatar.transform(prune({ propertyTypes: [PropertyType.ACCESSOR], keepAttributes: true }));
-await Promise.all(root.listTextures().map(async (texture) => {
-  const image = await sharp(Buffer.from(texture.getImage()))
-    .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
-    .png()
-    .toBuffer();
-  texture.setImage(image).setMimeType('image/png');
-}));
+async function prepareAvatar(outfit, seated) {
+  const layout = seated ? 'classroom' : 'standing';
+  const path = resolve(assets, 'ellen/models', layout, outfit.model + '.glb');
+  await requireModel(path);
+  const source = await io.readAsJSON(path);
+  preserveVrm(source, outfit.pickupMargin);
+  const document = await io.readJSON(source);
+  const root = document.getRoot();
+  const clips = seated ? [seatClip] : standingClips;
+  for (const name of clips) {
+    if (!root.listAnimations().some((animation) => animation.getName() === name)) {
+      throw new Error('The ' + name + ' animation is missing from ' + path);
+    }
+  }
+  for (const animation of root.listAnimations()) {
+    if (!clips.includes(animation.getName())) animation.dispose();
+  }
+  if (seated) {
+    for (const node of root.listNodes()) {
+      const name = node.getName();
+      if (name === 'Classroom_Static' || name.startsWith('Curtain_') || name === 'Classroom Motion Camera') node.dispose();
+    }
+    const unlit = document.createExtension(KHRMaterialsUnlit);
+    for (const node of root.listNodes()) {
+      if (!node.getSkin()) continue;
+      for (const primitive of node.getMesh().listPrimitives()) {
+        const material = primitive.getMaterial();
+        material.setExtension('KHR_materials_unlit', unlit.createUnlit());
+      }
+    }
+  }
+  for (const node of root.listNodes()) {
+    if (node.getSkin()) trimMorphs(document, node.getMesh());
+  }
+  await document.transform(prune({
+    keepLeaves: true,
+    keepAttributes: true,
+    keepSolidTextures: true,
+    // Standing VRM skeleton roots and their spring-bone names are used at runtime.
+    ...(seated ? {} : { propertyTypes: [PropertyType.ACCESSOR] }),
+  }));
+  for (const material of root.listMaterials()) {
+    material.getBaseColorTextureInfo()?.setMinFilter(TextureInfo.MinFilter.LINEAR_MIPMAP_LINEAR);
+  }
+  await Promise.all(root.listTextures().map(async (texture) => {
+    const image = await sharp(Buffer.from(texture.getImage()))
+      .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
+      .png()
+      .toBuffer();
+    texture.setImage(image).setMimeType('image/png');
+  }));
+  await io.write(resolve(output, outfit.model + (seated ? '-Seated' : '') + '.glb'), document);
+}
+
 const materials = resolve(output, 'materials');
 const textures = resolve(assets, 'ellen/textures');
 await mkdir(materials, { recursive: true });
-const atlasJobs = [1, 2, 3].flatMap((atlas) => ['N', 'M', 'A'].map(async (type) => {
-  const sourceMap = resolve(textures, 'school', 'EllenOnCampus_Body_' + atlas + '_' + type + '.png');
-  const outputMap = resolve(materials, 'atlas' + atlas + '-' + type.toLowerCase() + '.png');
-  await sharp(sourceMap)
-    .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true, kernel: type === 'M' ? 'nearest' : 'lanczos3' })
-    .png()
-    .toFile(outputMap);
-}));
+const helmetPath = resolve(assets, 'ellen/models/accessories/watermelon_helmet.glb');
+await requireModel(helmetPath);
+for (const outfit of outfits) {
+  await prepareAvatar(outfit, false);
+  await prepareAvatar(outfit, true);
+}
+
+const atlasJobs = outfits.flatMap(({ model, maps }) => {
+  const outfit = model.toLowerCase();
+  const prefix = outfit === 'maid' ? 'maid-' : '';
+  return maps.flatMap((map, i) => ['N', 'M', 'A'].map(async (type) => {
+    const sourceMap = resolve(textures, outfit, map + '_' + type + '.png');
+    const outputMap = resolve(materials, prefix + 'atlas' + (i + 1) + '-' + type.toLowerCase() + '.png');
+    await sharp(sourceMap)
+      .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true, kernel: type === 'M' ? 'nearest' : 'lanczos3' })
+      .png()
+      .toFile(outputMap);
+  }));
+});
 const sharedMaps = {
   'face.png': resolve(textures, 'shared/Female_Face_Lightmap.png'),
   'stockings.png': resolve(textures, 'stockings/MatCap.png'),
@@ -241,6 +311,7 @@ const voiceJobs = usedVoiceIds.map(async (id) => {
 });
 
 await Promise.all([
+  cp(helmetPath, resolve(output, 'watermelon_helmet.glb')),
   ...atlasJobs,
   ...Object.entries(sharedMaps).map(([name, input]) => cp(input, resolve(materials, name))),
   ...voiceJobs,
@@ -248,7 +319,6 @@ await Promise.all([
 await Promise.all([
   writeFile(resolve(voicesOutput, 'mapping.json'), JSON.stringify(mapping)),
   writeFile(resolve(voicesOutput, 'lipsync.json'), JSON.stringify({ fps: 30, clips: lipSyncClips })),
-  io.write(resolve(output, 'School.glb'), avatar),
   cp(resolve(here, 'index.html'), resolve(output, 'index.html')),
   cp(resolve(here, 'node_modules/three/LICENSE'), resolve(output, 'three-LICENSE.txt')),
   build({

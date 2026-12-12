@@ -14,21 +14,37 @@ const eye = 2;
 const detail = 3;
 const body = 4;
 
-// The standing school material names match the rules in src/characters/ellen.cpp.
-const materialRules = new Map([
+// Material names and atlas assignments match src/characters/ellen.cpp.
+const faceRules = [
   ['颜', { kind: face, outline: 0.55 }],
   ['颜2', { kind: face }],
   ...['目', '白目', '目光'].map((name) => [name, { kind: eye }]),
-  ...['口线', '睫', '眉', '口舌', '齿', '目影'].map((name) => [name, { kind: detail }]),
+  ...['口线', '睫', '眉', '口舌', '齿', '目影', '二重', '二重影'].map((name) => [name, { kind: detail }]),
+];
+const sharedBodyRules = [
   ['肌', { kind: body, atlas: 0, outline: 0.68 }],
   ['尾', { kind: body, atlas: 0, outline: 0.95 }],
   ['髮', { kind: body, atlas: 1, outline: 0.85 }],
+];
+const schoolRules = new Map([
+  ...faceRules,
+  ...sharedBodyRules,
   ['袜', { kind: body, atlas: 1, outline: 0.90, stockings: true }],
   ['体2', { kind: body, atlas: 1, outline: 0.90 }],
   ['体', { kind: body, atlas: 2, outline: 0.95 }],
 ]);
 
-export async function loadSchoolShading() {
+const maidRules = new Map([
+  ...faceRules,
+  ...sharedBodyRules,
+  ['体', { kind: body, atlas: 0, outline: 0.95 }],
+  ['带', { kind: body, atlas: 0, outline: 0.95 }],
+  ['头饰', { kind: body, atlas: 1, outline: 0.90 }],
+  ['足', { kind: body, atlas: 1, outline: 0.90, stockings: true }],
+]);
+
+export async function loadOutfitShading(maid) {
+  const materialRules = maid ? maidRules : schoolRules;
   const loader = new TextureLoader();
   async function load(name, { srgb = false, mips = true } = {}) {
     const texture = await loader.loadAsync('materials/' + name + '.png');
@@ -41,9 +57,9 @@ export async function loadSchoolShading() {
   }
 
   const [atlases, faceLightmap, matcapSocks, matcapMetal, charLut] = await Promise.all([
-    Promise.all([1, 2, 3].map(async (atlas) => {
+    Promise.all((maid ? [1, 2] : [1, 2, 3]).map(async (atlas) => {
       const [controlN, controlM, controlA] = await Promise.all(
-        ['n', 'm', 'a'].map((type) => load('atlas' + atlas + '-' + type)),
+        ['n', 'm', 'a'].map((type) => load((maid ? 'maid-' : '') + 'atlas' + atlas + '-' + type)),
       );
       return { controlN, controlM, controlA };
     })),
@@ -56,7 +72,6 @@ export async function loadSchoolShading() {
   const viewport = { value: new Vector2() };
   const headForward = { value: new Vector3(0, 0, 1) };
   const headRight = { value: new Vector3(1, 0, 0) };
-  let updateHead = () => {};
 
   function applyMaterial(material, rule, outline = 0) {
     const atlas = rule.atlas ?? 0;
@@ -67,6 +82,7 @@ export async function loadSchoolShading() {
         ...shader.defines,
         ZZZ_KIND: rule.kind,
         ZZZ_ATLAS: atlas,
+        ZZZ_MAID: Number(maid),
         ZZZ_STOCKINGS: stocking,
         ZZZ_OUTLINE: outlined,
       };
@@ -109,33 +125,34 @@ export async function loadSchoolShading() {
         'vec3 outgoingLight = shadeSchool(reflectedLight.indirectDiffuse, vMapUv);',
       );
     };
-    material.customProgramCacheKey = () => [rule.kind, atlas, stocking, outlined].join(':');
+    material.customProgramCacheKey = () => [rule.kind, atlas, Number(maid), stocking, outlined].join(':');
   }
 
   const entries = [];
   const hairHighlights = [];
-  const outlineMeshes = [];
   let enhancedMode = true;
+  let helmetEnabled = false;
 
   function setEnhanced(enabled) {
     enhancedMode = Boolean(enabled);
     for (const entry of entries) {
       entry.mesh.material = enhancedMode ? entry.enhancedMaterial : entry.standardMaterial;
+      entry.mesh.visible = !entry.hiddenByHelmet || !helmetEnabled;
+      if (entry.hull) entry.hull.visible = enhancedMode && entry.mesh.visible;
     }
     for (const mesh of hairHighlights) {
       mesh.visible = !enhancedMode;
-    }
-    for (const hull of outlineMeshes) {
-      hull.visible = enhancedMode;
     }
   }
 
   function apply(model) {
     const outlines = [];
+    let updateHead = () => {};
     model.traverse((mesh) => {
       if (!mesh.isSkinnedMesh) return;
       const standardMaterial = mesh.material;
-      if (standardMaterial.name === '髮+') {
+      const name = standardMaterial.name.replace(/^Studio /, '');
+      if (name === '髮+') {
         // The embedded VRM export marks the translucent hair highlight as opaque.
         standardMaterial.transparent = true;
         standardMaterial.depthWrite = false;
@@ -144,14 +161,15 @@ export async function loadSchoolShading() {
         return;
       }
 
-      const rule = materialRules.get(standardMaterial.name);
+      const rule = materialRules.get(name);
       if (!rule) return;
 
       const enhancedMaterial = standardMaterial.clone();
       applyMaterial(enhancedMaterial, rule);
-      entries.push({ mesh, standardMaterial, enhancedMaterial });
+      const entry = { mesh, standardMaterial, enhancedMaterial, hiddenByHelmet: name === '头饰' };
+      entries.push(entry);
 
-      if (standardMaterial.name === '颜') {
+      if (name === '颜') {
         updateHead = trackHead(mesh, headForward.value, headRight.value);
       }
       if (rule.outline) {
@@ -164,19 +182,32 @@ export async function loadSchoolShading() {
         hull.frustumCulled = false;
         hull.renderOrder = 1;
         outlines.push([mesh.parent, hull]);
-        outlineMeshes.push(hull);
+        entry.hull = hull;
       }
     });
     for (const [parent, outline] of outlines) parent.add(outline);
     setEnhanced(enhancedMode);
+    return (camera) => {
+      if (enhancedMode) updateHead(camera);
+    };
   }
 
   return {
     apply,
     setEnhanced,
+    setHelmet(enabled) {
+      helmetEnabled = enabled;
+      setEnhanced(enhancedMode);
+    },
     viewport: viewport.value,
-    updateHead: (camera) => {
-      if (enhancedMode) updateHead(camera);
+    dispose() {
+      // The current materials are released with the model. Release the idle variants and control maps too.
+      for (const entry of entries) {
+        (enhancedMode ? entry.standardMaterial : entry.enhancedMaterial).dispose();
+      }
+      for (const uniforms of [...atlases, { faceLightmap, matcapSocks, matcapMetal, charLut }]) {
+        for (const { value } of Object.values(uniforms)) value.dispose();
+      }
     },
   };
 }
