@@ -409,7 +409,17 @@ final class EllenLlmClient {
             body.put("messages", msgArray);
             body.put("stream", true);
             body.put("temperature", 0.75);
-            body.put("max_tokens", 240);
+            boolean useWebSearch = config.isWebSearchEffective();
+            if (useWebSearch) {
+                JSONArray tools = new JSONArray();
+                JSONObject searchTool = new JSONObject();
+                searchTool.put("type", "deepseek_web_search");
+                tools.put(searchTool);
+                body.put("tools", tools);
+                body.put("max_tokens", 2048);
+            } else {
+                body.put("max_tokens", config.model.toLowerCase(Locale.ROOT).contains("pro") ? 1600 : 280);
+            }
 
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream out = conn.getOutputStream()) {

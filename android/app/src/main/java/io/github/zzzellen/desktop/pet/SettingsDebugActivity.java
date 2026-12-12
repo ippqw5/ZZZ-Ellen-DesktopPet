@@ -48,6 +48,10 @@ public final class SettingsDebugActivity extends Activity {
     // Settings tab views
     private Switch switchLlmEnabled;
     private Switch switchLlmAutoSpeak;
+    private View deepseekSectionContainer;
+    private Switch switchDeepseekWebSearch;
+    private TextView btnDsFlash;
+    private TextView btnDsPro;
     private View ollamaSectionContainer;
     private LinearLayout ollamaModelsTable;
     private TextView btnOllamaRefresh;
@@ -176,6 +180,10 @@ public final class SettingsDebugActivity extends Activity {
     private void initSettingsTab() {
         switchLlmEnabled = findViewById(R.id.switch_llm_enabled);
         switchLlmAutoSpeak = findViewById(R.id.switch_llm_auto_speak);
+        deepseekSectionContainer = findViewById(R.id.deepseek_section_container);
+        switchDeepseekWebSearch = findViewById(R.id.switch_deepseek_web_search);
+        btnDsFlash = findViewById(R.id.btn_ds_flash);
+        btnDsPro = findViewById(R.id.btn_ds_pro);
         ollamaSectionContainer = findViewById(R.id.ollama_section_container);
         ollamaModelsTable = findViewById(R.id.ollama_models_table);
         btnOllamaRefresh = findViewById(R.id.btn_ollama_refresh);
@@ -190,10 +198,18 @@ public final class SettingsDebugActivity extends Activity {
         selectedPresetId = cfg.presetId;
         switchLlmEnabled.setChecked(cfg.enabled);
         switchLlmAutoSpeak.setChecked(cfg.autoSpeak);
+        switchDeepseekWebSearch.setChecked(cfg.webSearch);
         inputBaseUrl.setText(cfg.baseUrl);
         inputModel.setText(cfg.model);
         inputApiKey.setText(cfg.apiKey);
         inputCallName.setText(cfg.userCallName);
+
+        switchDeepseekWebSearch.setOnCheckedChangeListener((btn, checked) -> {
+            collectLlmConfig().save(this);
+            showLlmTestStatus(checked ? "已开启 DeepSeek 联网搜索" : "已关闭 DeepSeek 联网搜索", false);
+        });
+        btnDsFlash.setOnClickListener(v -> selectDeepSeekModel("deepseek-flash"));
+        btnDsPro.setOnClickListener(v -> selectDeepSeekModel("deepseek-v4-pro"));
 
         btnOllamaRefresh.setOnClickListener(v -> refreshOllamaModelTableFromServer(true));
         btnOllamaStop.setOnClickListener(v -> {
@@ -321,13 +337,32 @@ public final class SettingsDebugActivity extends Activity {
         for (Map.Entry<String, TextView> entry : presetChips.entrySet()) {
             styleChip(entry.getValue(), entry.getKey().equals(selectedPresetId));
         }
+        boolean isDeepSeekPreset = EllenLlmConfig.Preset.DEEPSEEK.id.equals(selectedPresetId);
         boolean isOllamaPreset = EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId);
+        deepseekSectionContainer.setVisibility(isDeepSeekPreset ? View.VISIBLE : View.GONE);
         ollamaSectionContainer.setVisibility(isOllamaPreset ? View.VISIBLE : View.GONE);
+        if (isDeepSeekPreset) {
+            refreshDeepSeekModelChips();
+        }
         refreshOllamaStopButton();
         if (isOllamaPreset) {
             renderOllamaModelTable();
             refreshOllamaModelTableFromServer(false);
         }
+    }
+
+    private void selectDeepSeekModel(String modelName) {
+        inputModel.setText(modelName);
+        collectLlmConfig().save(this);
+        refreshDeepSeekModelChips();
+        showLlmTestStatus("已切换 DeepSeek 模型：" + modelName, false);
+    }
+
+    private void refreshDeepSeekModelChips() {
+        String cur = textOf(inputModel).toLowerCase();
+        boolean isPro = cur.contains("pro");
+        styleChip(btnDsFlash, !isPro);
+        styleChip(btnDsPro, isPro);
     }
 
     private void refreshOllamaStopButton() {
@@ -555,7 +590,8 @@ public final class SettingsDebugActivity extends Activity {
                 textOf(inputModel),
                 textOf(inputApiKey),
                 textOf(inputCallName),
-                switchLlmAutoSpeak.isChecked());
+                switchLlmAutoSpeak.isChecked(),
+                switchDeepseekWebSearch.isChecked());
     }
 
     private void showLlmTestStatus(String msg, boolean isError) {

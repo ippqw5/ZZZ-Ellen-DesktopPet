@@ -19,9 +19,10 @@ final class EllenLlmConfig {
     private static final String KEY_API_KEY = "api_key";
     private static final String KEY_CALL_NAME = "call_name";
     private static final String KEY_AUTO_SPEAK = "auto_speak";
+    private static final String KEY_WEB_SEARCH = "web_search";
 
     enum Preset {
-        DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", false),
+        DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash", false),
         OLLAMA("ollama", "Ollama 本地", "http://127.0.0.1:11434", "qwen2.5:1.5b", true),
         SILICONFLOW("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", false),
         ZHIPU("zhipu", "智谱", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", false),
@@ -73,6 +74,7 @@ final class EllenLlmConfig {
     final String apiKey;
     final String userCallName;
     final boolean autoSpeak;
+    final boolean webSearch;
 
     EllenLlmConfig(
             boolean enabled,
@@ -82,6 +84,18 @@ final class EllenLlmConfig {
             String apiKey,
             String userCallName,
             boolean autoSpeak) {
+        this(enabled, presetId, baseUrl, model, apiKey, userCallName, autoSpeak, true);
+    }
+
+    EllenLlmConfig(
+            boolean enabled,
+            String presetId,
+            String baseUrl,
+            String model,
+            String apiKey,
+            String userCallName,
+            boolean autoSpeak,
+            boolean webSearch) {
         this.enabled = enabled;
         this.presetId = presetId;
         this.baseUrl = baseUrl == null ? "" : baseUrl.trim();
@@ -89,6 +103,16 @@ final class EllenLlmConfig {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.userCallName = (userCallName == null || userCallName.trim().isEmpty()) ? "绳匠" : userCallName.trim();
         this.autoSpeak = autoSpeak;
+        this.webSearch = webSearch;
+    }
+
+    boolean supportsDeepSeekWebSearch() {
+        return Preset.DEEPSEEK.id.equalsIgnoreCase(presetId)
+                || baseUrl.toLowerCase(Locale.ROOT).contains("api.deepseek.com");
+    }
+
+    boolean isWebSearchEffective() {
+        return webSearch && supportsDeepSeekWebSearch();
     }
 
     boolean isOllamaNative() {
@@ -119,6 +143,9 @@ final class EllenLlmConfig {
             return "Ollama · " + shortModel;
         }
         Preset p = Preset.fromId(presetId);
+        if (p == Preset.DEEPSEEK) {
+            return isWebSearchEffective() ? "DeepSeek · 联网" : "DeepSeek";
+        }
         if (p != Preset.CUSTOM) {
             return p.labelZh;
         }
@@ -167,7 +194,8 @@ final class EllenLlmConfig {
                 prefs.getString(KEY_MODEL, def.defaultModel),
                 prefs.getString(KEY_API_KEY, ""),
                 prefs.getString(KEY_CALL_NAME, "绳匠"),
-                prefs.getBoolean(KEY_AUTO_SPEAK, true));
+                prefs.getBoolean(KEY_AUTO_SPEAK, true),
+                prefs.getBoolean(KEY_WEB_SEARCH, true));
     }
 
     void save(Context context) {
@@ -182,6 +210,7 @@ final class EllenLlmConfig {
                 .putString(KEY_API_KEY, apiKey)
                 .putString(KEY_CALL_NAME, userCallName)
                 .putBoolean(KEY_AUTO_SPEAK, autoSpeak)
+                .putBoolean(KEY_WEB_SEARCH, webSearch)
                 .putString(prefix + "url", baseUrl)
                 .putString(prefix + "model", model)
                 .putString(prefix + "key", apiKey)

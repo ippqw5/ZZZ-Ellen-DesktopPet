@@ -259,7 +259,7 @@ final class EllenConversationManager {
                 && (config.baseUrl.contains("127.0.0.1") || config.baseUrl.contains("localhost"));
         EllenPromptBuilder.BuiltTurn built = EllenPromptBuilder.build(
                 appContext, finalUserText, config.userCallName, PetOverlayService.currentMotion(),
-                compactForPhoneOllama);
+                compactForPhoneOllama, config.isWebSearchEffective());
 
         List<EllenLlmClient.Message> requestMessages = new ArrayList<>();
         requestMessages.add(new EllenLlmClient.Message("system", built.systemPrompt));
@@ -498,10 +498,13 @@ final class EllenConversationManager {
                     return;
                 }
             }
+            EllenLlmConfig pingConfig = new EllenLlmConfig(
+                    config.enabled, config.presetId, config.baseUrl, config.model,
+                    config.apiKey, config.userCallName, config.autoSpeak, false);
             List<EllenLlmClient.Message> msgs = new ArrayList<>();
             msgs.add(new EllenLlmClient.Message("system", "你是艾莲·乔，只需回复一句简短问候，开头带 [calm]。"));
             msgs.add(new EllenLlmClient.Message("user", "测试一下连接，收到回一句就行。"));
-            EllenLlmClient.streamChat(config, msgs, null, new EllenLlmClient.StreamCallback() {
+            EllenLlmClient.streamChat(pingConfig, msgs, null, new EllenLlmClient.StreamCallback() {
                 @Override
                 public void onDelta(String accumulatedRaw) {}
 

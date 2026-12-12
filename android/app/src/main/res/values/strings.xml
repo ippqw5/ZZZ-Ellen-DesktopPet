@@ -37,7 +37,7 @@
     <string name="llm_enable_switch">Enable AI chat (LLM)</string>
     <string name="llm_auto_speak_switch">Speak Ellen’s replies aloud</string>
     <string name="llm_base_url_hint">Base URL, e.g. https://api.deepseek.com/v1</string>
-    <string name="llm_model_hint">Model, e.g. deepseek-chat</string>
+    <string name="llm_model_hint">Model, e.g. deepseek-flash</string>
     <string name="llm_api_key_hint">API Key (optional for local Ollama)</string>
     <string name="llm_call_name_hint">How Ellen calls you (default: 绳匠)</string>
     <string name="llm_save">Save</string>

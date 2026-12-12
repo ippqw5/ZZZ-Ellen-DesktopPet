@@ -45,7 +45,7 @@ final class EllenPromptBuilder {
     private EllenPromptBuilder() {}
 
     static BuiltTurn build(Context context, String userText, String userCallName, String currentPose) {
-        return build(context, userText, userCallName, currentPose, false);
+        return build(context, userText, userCallName, currentPose, false, false);
     }
 
     static BuiltTurn build(
@@ -53,7 +53,8 @@ final class EllenPromptBuilder {
             String userText,
             String userCallName,
             String currentPose,
-            boolean compactForOnDevice) {
+            boolean compactForOnDevice,
+            boolean webSearchEnabled) {
         EllenKnowledgeBase kb = EllenKnowledgeBase.get(context);
         EllenMemoryStore memoryStore = EllenMemoryStore.get(context);
 
@@ -81,7 +82,8 @@ final class EllenPromptBuilder {
         List<String> prefixParts = new ArrayList<>();
         prefixParts.add("[当前本地时间：" + dateTime
                 + "；玩家称呼：" + callName
-                + "；当前服装：校服；当前姿势：" + poseLabel + "]");
+                + "；当前服装：校服；当前姿势：" + poseLabel
+                + "；网页搜索开关：" + (webSearchEnabled ? "已开启（需要查实时天气、新闻或最新资讯时可直接调用联网搜索）" : "已关闭") + "]");
 
         String memBlock = memoryStore.formatForPrompt(compactForOnDevice ? 8 : 24);
         if (!memBlock.isEmpty()) {
