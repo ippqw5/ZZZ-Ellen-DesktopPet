@@ -223,7 +223,7 @@ final class EllenKnowledgeBase {
 
     private static String readAssetText(AssetManager assets, String path) {
         try (InputStream in = assets.open(path)) {
-            byte[] bytes = in.readAllBytes();
+            byte[] bytes = StreamUtils.readAllBytes(in);
             String s = new String(bytes, StandardCharsets.UTF_8);
             if (!s.isEmpty() && s.charAt(0) == '\uFEFF') {
                 s = s.substring(1);

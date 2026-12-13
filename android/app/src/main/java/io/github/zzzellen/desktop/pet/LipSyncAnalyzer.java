@@ -87,7 +87,7 @@ final class LipSyncAnalyzer {
     static WavAudio readMonoWav(File file) throws IOException {
         byte[] bytes;
         try (FileInputStream in = new FileInputStream(file)) {
-            bytes = in.readAllBytes();
+            bytes = StreamUtils.readAllBytes(in);
         }
         if (bytes.length < 44) {
             throw new IOException("WAV file too small: " + file);

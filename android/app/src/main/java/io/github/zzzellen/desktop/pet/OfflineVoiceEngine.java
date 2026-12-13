@@ -773,7 +773,7 @@ final class OfflineVoiceEngine {
         }
         String jsonText;
         try (FileInputStream in = new FileInputStream(manifest)) {
-            jsonText = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            jsonText = new String(StreamUtils.readAllBytes(in), StandardCharsets.UTF_8);
         }
         JSONObject root = new JSONObject(jsonText);
         Iterator<String> keys = root.keys();

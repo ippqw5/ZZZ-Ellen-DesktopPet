@@ -77,7 +77,7 @@ Windows 和 Android 独立发布。下载时请按平台筛选 [GitHub Releases]
 | 平台 | 版本来源 | Git 标签示例 |
 | --- | --- | --- |
 | Windows | `CMakeLists.txt` 中的 `project(... VERSION ...)` | `windows-v1.1.0` |
-| Android | `android/app/build.gradle` 中的 `versionName` | `android-v1.0.0` |
+| Android | `android/app/build.gradle` 中的 `versionName` | `android-v1.1.0` |
 
 历史标签 `v1.0.0` 和 `v1.1.0` 均对应 Windows 版。
 

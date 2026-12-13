@@ -613,7 +613,7 @@ final class EllenLlmClient {
     private static String readStreamSafe(InputStream in) {
         if (in == null) return "";
         try (InputStream s = in) {
-            return new String(s.readAllBytes(), StandardCharsets.UTF_8);
+            return new String(StreamUtils.readAllBytes(s), StandardCharsets.UTF_8);
         } catch (IOException ignored) {
             return "";
         }

@@ -63,7 +63,7 @@ final class EllenMemoryStore {
             return items;
         }
         try (FileInputStream in = new FileInputStream(memoryFile)) {
-            String raw = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            String raw = new String(StreamUtils.readAllBytes(in), StandardCharsets.UTF_8);
             JSONObject root = new JSONObject(raw);
             JSONArray arr = root.optJSONArray("items");
             if (arr == null) {
