@@ -486,6 +486,18 @@ final class EllenConversationManager {
                 activeCall = null;
                 EllenReplyParser.SpeechFormatter.FeedResult res = formatter.feed(fullRaw, true);
                 currentEmotion = res.emotion;
+                if (res.visibleText.isEmpty()) {
+                    if (ttsSession != null) ttsSession.cancel();
+                    synchronized (EllenConversationManager.this) {
+                        assistantEntry.text = "模型没有返回正文，请重试。";
+                        assistantEntry.meta = "空回复";
+                    }
+                    lastDebug = new DebugSnapshot(config.model, finalUserText, fullRaw, res.emotion,
+                            built.retrievedLoreTitles, Collections.emptyList(), Collections.emptyList(), elapsedMs);
+                    notifyMessages();
+                    notifyState(false, "模型没有返回正文", res.emotion);
+                    return;
+                }
 
                 List<String> actionStrings = new ArrayList<>();
                 for (EllenReplyParser.PetAction act : EllenReplyParser.parseInlineActions(fullRaw)) {
@@ -498,21 +510,21 @@ final class EllenConversationManager {
                 List<String> memStrings = new ArrayList<>();
                 EllenMemoryStore memStore = EllenMemoryStore.get(appContext);
                 int savedMemCount = 0;
-                for (EllenReplyParser.MemoryPair mp : EllenReplyParser.parseInlineMemories(fullRaw)) {
+                for (EllenReplyParser.MemoryPair mp : EllenReplyParser.parseInlineMemories(finalUserText, fullRaw)) {
                     if (memStore.upsert(mp.key, mp.value, "llm")) {
                         savedMemCount++;
                         memStrings.add("+ " + mp.key + ": " + mp.value);
                     }
                 }
                 int forgotMemCount = 0;
-                for (String fk : EllenReplyParser.parseInlineForgets(fullRaw)) {
+                for (String fk : EllenReplyParser.parseInlineForgets(finalUserText, fullRaw)) {
                     if (memStore.deleteByKey(fk)) {
                         forgotMemCount++;
                         memStrings.add("- 遗忘: " + fk);
                     }
                 }
 
-                String finalVisible = res.visibleText.isEmpty() ? "嗯。" : res.visibleText;
+                String finalVisible = res.visibleText;
                 StringBuilder metaSb = new StringBuilder();
                 metaSb.append(config.shortBadgeLabel())
                         .append(" · ")

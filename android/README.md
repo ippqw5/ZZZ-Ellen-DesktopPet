@@ -6,7 +6,7 @@
 
 ## 使用
 
-1. 在 Android 8.0+ 的 ARM64 设备上打开「艾莲桌宠」。系统 WebView 需支持 WebGL 2。
+1. 在 Android 12+ 的 ARM64 设备上打开「艾莲桌宠」。系统 WebView 需支持 WebGL 2。
 2. 轻触「允许悬浮窗」，允许艾莲桌宠在其他应用上层显示。返回后轻触「显示艾莲」。
 3. 单指拖动可拎起并移动艾莲，双指捏合可在 `0.55×`–`2.0×` 间缩放，轻触可触发事件语音并同步口型。建议用同一只手的两根手指同向滑动来旋转视角，双指轻点回正。浮窗范围以外的触摸由下方应用接收。
 4. 在主界面开关「事件语音」或切换「普通 / 增强」渲染。在「帧率上限」选择 30（默认）、60 或 120 FPS，浮窗立即生效并记住选择。实际帧率受屏幕刷新率和系统调度限制。轻触「校服」「女仆装」换装，轻触「站立」「坐下」切换姿势，用「西瓜头」开关控制头盔。位置、缩放、视角、服装、姿势、头盔、语音开关和渲染模式会自动保存。
@@ -15,6 +15,12 @@
 在「设置与调试 → 版本信息」查看 APK 版本、作者和仓库，或检查 Android 正式版更新。
 
 正式版内置语音识别、语音合成和五组情绪参考音。首次使用识别和朗读时会分别解包，请额外预留约 420 MiB 空间。配置对话模型后，授予麦克风权限，长按艾莲说话。在「设置与调试 → 对话与语音设置」可开启回复朗读。
+
+## 验证范围
+
+Android 12（API 31）x86_64 模拟器已通过设置、离线语音识别与合成、内置 Ollama 本地对话和长期记忆回归测试。Android 12 ARM64 真机仍待验证。
+
+此前使用 v1.0.0 调试版在 [Redmi Note 12 Turbo（Android 13）](benchmarks/performance/results/redmi-note-12-turbo.md) 和 [Redmi K100 Pro（Android 17，API 37）](benchmarks/performance/results/redmi-k100-pro.md) 上测试了悬浮窗渲染与语音对话，详见两份真机报告。
 
 ## 构建与安装
 
@@ -43,6 +49,24 @@ adb devices -l
 $apkDir = 'android/app/build/outputs/apk/debug'
 $apkFile = (Get-Content -Raw "$apkDir/output-metadata.json" | ConvertFrom-Json).elements[0].outputFile
 adb install -r (Join-Path $apkDir $apkFile)
+```
+
+### Android 12 模拟器验证
+
+在 x86_64 模拟器上使用同架构的语音库和 Ollama。Android 12 的 ARM 转译器在运行 ARM64 手机包时可能导致语音识别、合成或 Ollama 进程崩溃。准备好前述渲染资源、AAR 和下文的离线语音模型后，从仓库根目录运行以下命令。
+
+```powershell
+python android/prepare-bundled-ollama.py --abi x86_64
+.\android\gradlew.bat -p android assembleRelease -PemulatorX64=true
+```
+
+模拟器的 Ollama 写入 `android/build/generated/ollama-x86_64/`。在 `android/app/build/outputs/apk/release/` 找到 `*-x86_64-release-unsigned.apk`，用测试密钥签名后安装到模拟器。安装前请确认同包名的旧版本签名一致。默认构建仍使用 ARM64。模拟器结果只覆盖 x86_64 运行环境。
+
+用 JDK 17 单独验证回复标签和记忆写入规则。
+
+```powershell
+javac -encoding UTF-8 -d out/android-tests android/app/src/main/java/io/github/zzzellen/desktop/pet/EllenReplyParser.java android/tests/EllenReplyParserTest.java
+java -ea -cp out/android-tests io.github.zzzellen.desktop.pet.EllenReplyParserTest
 ```
 
 ## 对话与语音

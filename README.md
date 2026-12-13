@@ -7,7 +7,7 @@
 **《绝区零》艾莲·乔 3D 桌宠**
 
 [![Platform: Windows 10/11 x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)](#windows-快速开始)
-[![Platform: Android 8.0+ ARM64](https://img.shields.io/badge/Platform-Android%208.0%2B%20ARM64-168653?style=flat-square&logo=android&logoColor=white)](#android-版)
+[![Platform: Android 12+ ARM64](https://img.shields.io/badge/Platform-Android%2012%2B%20ARM64-168653?style=flat-square&logo=android&logoColor=white)](#android-版)
 
 [Windows 快速开始](#windows-快速开始) · [Android 版](#android-版) · [Agent 与语音](docs/windows-agent.md) · [源码构建](docs/windows-build.md)
 
@@ -68,7 +68,7 @@ Windows 版使用 C++20、Slang 和 Direct3D 12，在透明窗口中渲染艾莲
 
 ## Android 版
 
-需要 Android 8.0+、ARM64 设备和支持 WebGL 2 的 Android System WebView。悬浮窗支持校服与女仆装切换、站立与坐下、西瓜头盔、单指拖拎、双指缩放和旋转视角。可切换普通／增强渲染，选择 30、60 或 120 FPS 帧率上限。事件语音可离线播放，对话支持本地 Ollama。构建、安装和性能基准见 [Android 指南](https://github.com/ippqw5/ZZZ-Ellen-DesktopPet/blob/main/android/README.md)。
+需要 Android 12+、ARM64 设备和支持 WebGL 2 的 Android System WebView。悬浮窗支持校服与女仆装切换、站立与坐下、西瓜头盔、单指拖拎、双指缩放和旋转视角。可切换普通／增强渲染，选择 30、60 或 120 FPS 帧率上限。事件语音可离线播放，对话支持本地 Ollama。Android 12 已通过 x86_64 模拟器验证，ARM64 真机测试记录覆盖 Redmi Note 12 Turbo（Android 13）和 Redmi K100 Pro（Android 17）。验证范围、构建和安装步骤见 [Android 指南](https://github.com/ippqw5/ZZZ-Ellen-DesktopPet/blob/main/android/README.md)。
 
 ## 版本与标签
 

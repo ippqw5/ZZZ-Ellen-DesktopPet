@@ -14,9 +14,11 @@ def voiceFiles = ['stt/model.int8.onnx', 'stt/tokens.txt',
         ['calm', 'happy', 'lazy', 'serious', 'tsundere'].collectMany {
             ["tts/refs/${it}.wav", "tts/refs/${it}_full.wav"]
         }
-def bundledOllamaDir = rootProject.file('build/generated/ollama')
+def emulatorX64 = providers.gradleProperty('emulatorX64').map { it.toBoolean() }.getOrElse(false)
+def petAbi = emulatorX64 ? 'x86_64' : 'arm64-v8a'
+def bundledOllamaDir = rootProject.file(emulatorX64 ? 'build/generated/ollama-x86_64' : 'build/generated/ollama')
 def bundledOllamaJni = new File(bundledOllamaDir, 'jniLibs')
-def bundledOllamaLibs = new File(bundledOllamaJni, 'arm64-v8a')
+def bundledOllamaLibs = new File(bundledOllamaJni, petAbi)
 def bundledOllamaAssets = new File(bundledOllamaDir, 'assets')
 def bundledOllamaNotices = new File(bundledOllamaAssets, 'ollama-licenses')
 def requiredPetAssets = [
@@ -36,15 +38,15 @@ android {
 
     defaultConfig {
         applicationId 'io.github.zzzellen.desktop.pet'
-        minSdk 26
+        minSdk 31
         targetSdk 35
-        versionCode 6
+        versionCode 7
         versionName '1.1.0'
         base {
-            archivesName = "ZZZ-Ellen-DesktopPet-Android-v${versionName}"
+            archivesName = "ZZZ-Ellen-DesktopPet-Android-v${versionName}" + (emulatorX64 ? '-x86_64' : '')
         }
         ndk {
-            abiFilters 'arm64-v8a'
+            abiFilters petAbi
         }
     }
 
@@ -123,7 +125,8 @@ def verifyBundledOllama = tasks.register('verifyBundledOllama') {
     doLast {
         def requiredLibs = [
             'libollama_bin.so', 'libollama_llama_server.so', 'libandroid-spawn.so', 'libc++_shared.so',
-            'libggml.so', 'libggml-base.so', 'libggml-cpu-android_armv8.0_1.so',
+            'libggml.so', 'libggml-base.so',
+            emulatorX64 ? 'libggml-cpu-x64.so' : 'libggml-cpu-android_armv8.0_1.so',
             'libllama.so', 'libllama-common.so', 'libllama-server-impl.so', 'libmtmd.so',
         ]
         def missing = requiredLibs.findAll { new File(bundledOllamaLibs, it).length() == 0 }
@@ -131,7 +134,7 @@ def verifyBundledOllama = tasks.register('verifyBundledOllama') {
             missing.add('Ollama license notices')
         }
         if (!missing.isEmpty()) {
-            throw new GradleException("Incomplete bundled Ollama (${missing.join(', ')}). Run python android/prepare-bundled-ollama.py from the repository root.")
+            throw new GradleException("Incomplete bundled Ollama (${missing.join(', ')}). Run python android/prepare-bundled-ollama.py --abi ${petAbi} from the repository root.")
         }
     }
 }

@@ -1,6 +1,7 @@
 package io.github.zzzellen.desktop.pet;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,6 +21,8 @@ final class EllenReplyParser {
             "[\\[【]\\s*(?:mem|memory|记忆|记住)\\s*[:：]\\s*([^\\]】\\r\\n]+)[\\]】]", Pattern.CASE_INSENSITIVE);
     private static final Pattern FORGET_TAG = Pattern.compile(
             "[\\[【]\\s*(?:forget|delmem|del_mem|忘记|忘掉|删除记忆)\\s*[:：]\\s*([^\\]】\\r\\n]+)[\\]】]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARE_MOTION = Pattern.compile(
+            "^\\s*\\[(?:auto|campus|relaxed|thinking|curious)\\](?!\\()", Pattern.CASE_INSENSITIVE);
     private static final Pattern ACTION_TAG = Pattern.compile(
             "[\\[【]\\s*(?:act|action|动作)\\s*[:：]\\s*([^\\]】\\r\\n]+)[\\]】]", Pattern.CASE_INSENSITIVE);
 
@@ -193,7 +196,7 @@ final class EllenReplyParser {
             }
         }
         visible = stripTags(visible, EMOTION_STANDALONE, EMOTION_INLINE);
-        return new ParsedReply(emotion, visible.trim());
+        return new ParsedReply(emotion, BARE_MOTION.matcher(visible).replaceFirst("").trim());
     }
 
     static List<PetAction> parseInlineActions(String raw) {
@@ -241,7 +244,8 @@ final class EllenReplyParser {
         return found;
     }
 
-    static List<MemoryPair> parseInlineMemories(String raw) {
+    static List<MemoryPair> parseInlineMemories(String userText, String raw) {
+        if (!hasMemoryWriteIntent(userText)) return Collections.emptyList();
         List<MemoryPair> found = new ArrayList<>();
         if (raw == null || raw.isEmpty()) {
             return found;
@@ -260,7 +264,8 @@ final class EllenReplyParser {
         return found;
     }
 
-    static List<String> parseInlineForgets(String raw) {
+    static List<String> parseInlineForgets(String userText, String raw) {
+        if (!hasMemoryForgetIntent(userText)) return Collections.emptyList();
         List<String> found = new ArrayList<>();
         if (raw == null || raw.isEmpty()) {
             return found;
@@ -280,12 +285,15 @@ final class EllenReplyParser {
         String low = raw.trim().toLowerCase(Locale.ROOT);
         if (low.isEmpty()) return false;
         if (hasMemoryForgetIntent(low)) return false;
+        if (low.contains("不要记住") || low.contains("别记住") || low.contains("don't remember")
+                || low.contains("do not remember") || low.contains("do you remember")
+                || low.contains("还记得")) return false;
         String[] triggers = {
                 "记住", "帮我记", "记一下", "记下来", "记着", "别忘了", "不要忘了", "别忘记",
                 "以后叫我", "叫我", "我叫", "我的名字", "我喜欢", "我爱喝", "我爱吃",
                 "我讨厌", "我不喜欢", "我不吃", "我不喝", "我过敏", "我习惯", "我每天",
                 "我住在", "我生日", "我的生日", "我的工作", "我在做",
-                "remember", "don't forget", "my name is", "call me",
+                "remember", "don't forget", "do not forget", "不要忘记", "my name is", "call me", "i like ", "i prefer ",
         };
         for (String t : triggers) {
             if (low.contains(t)) return true;
@@ -297,6 +305,8 @@ final class EllenReplyParser {
         if (raw == null) return false;
         String low = raw.trim().toLowerCase(Locale.ROOT);
         if (low.isEmpty()) return false;
+        low = low.replace("别忘记", "").replace("不要忘记", "").replace("don't forget", "")
+                .replace("do not forget", "");
         String[] triggers = {
                 "忘掉", "忘记", "删掉记忆", "删除记忆", "忘了吧", "别再记", "不要再记", "forget",
         };

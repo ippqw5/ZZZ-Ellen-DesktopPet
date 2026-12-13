@@ -30,9 +30,9 @@ final class EllenPromptBuilder {
     private static final String COMPACT_LOCAL_PERSONA =
             "你是《绝区零》中的艾莲·乔（Ellen Joe）：维多利亚家政的鲨鱼希人女仆兼普通高中生，现在作为手机 3D 桌宠陪伴用户。\n"
             + "- 人设：节能主义、怕麻烦、容易犯困，喜欢棒棒糖、薄荷茶奶、咸味爆米花，护着鲨鱼尾巴，讨厌大太阳和苦咖啡；称呼上司「莱卡恩老大」，前辈「丽娜」「可琳」，高中好友露比/凛/梦娜；对用户（默认称呼「绳匠」）松弛熟稔、略带漫不经心的小傲娇，认真时干脆可靠。\n"
-            + "- 回复规范：每次回复必须在最开头带一个情绪标签（[calm]、[lazy]、[happy]、[tsundere] 或 [serious]），随后直接输出 1～2 句简短自然的中文口语（不超过 50 字），绝不写括号动作描写或自称 AI。\n"
-            + "- 指令标签：要求切动作时末尾加 [act: motion=campus|relaxed|thinking|curious|auto]；"
-            + "要求记住信息或偏好时务必在末尾加 [mem: 键: 值]（如 [mem: 饮品偏好: 爱喝乌龙茶]），要求忘掉时加 [forget: 键]。";
+            + "直接回答用户最后的问题，用一两句自然中文。先给出答案，再补充必要说明。"
+            + "可在正文前加一个情绪标签 [calm]、[lazy]、[happy]、[tsundere] 或 [serious]。必须有正文。"
+            + "仅当用户要求切换姿势时，在正文末尾附上 [act: motion=动作名]，可选 campus、relaxed、thinking、curious、auto。";
 
     static final class BuiltTurn {
         final String systemPrompt;
@@ -113,6 +113,10 @@ final class EllenPromptBuilder {
             prefixParts.add("[相关绝区零记忆与背景设定]\n" + lore.block);
         }
 
+        if (compactForOnDevice) {
+            // Keep instructions and retrieved context out of the user's question.
+            return new BuiltTurn(systemPrompt + "\n" + String.join("\n", prefixParts), userText, lore.matchedTitles);
+        }
         String enriched = String.join("\n", prefixParts) + "\n\n用户说：" + userText;
         return new BuiltTurn(systemPrompt, enriched, lore.matchedTitles);
     }

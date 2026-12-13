@@ -1,4 +1,4 @@
-"""Prepare the ARM64 Ollama runtime that ships inside the Android APK."""
+"""Prepare the Ollama runtime for an Android phone or x86_64 emulator."""
 
 import argparse
 import hashlib
@@ -10,15 +10,21 @@ import urllib.request
 
 REPOSITORY = "https://packages.termux.dev/apt/termux-main/pool/main"
 PACKAGES = {
-    "ollama_0.40.21_aarch64.deb": ("o/ollama", "6380747460a5212c7d3f90c35f7e9a7dfa9597f36228ca85758355f531f457d9"),
-    "libc++_30_aarch64.deb": ("libc/libc++", "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca"),
-    "libandroid-spawn_0.3_aarch64.deb": ("liba/libandroid-spawn", "7988fa788ef48ab5da9660443905a2e4099ac36221739d72f5c39acc644b4d1c"),
+    "arm64-v8a": {
+        "ollama_0.40.21_aarch64.deb": ("o/ollama", "6380747460a5212c7d3f90c35f7e9a7dfa9597f36228ca85758355f531f457d9"),
+        "libc++_30_aarch64.deb": ("libc/libc++", "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca"),
+        "libandroid-spawn_0.3_aarch64.deb": ("liba/libandroid-spawn", "7988fa788ef48ab5da9660443905a2e4099ac36221739d72f5c39acc644b4d1c"),
+    },
+    "x86_64": {
+        "ollama_0.40.22_x86_64.deb": ("o/ollama", "5ad58a74d1c9cd32ccd3ce5a381f58007873e8d92a16767573a2e102ff054cdb"),
+        "libc++_30_x86_64.deb": ("libc/libc++", "c9bcd9a8067a19c9c0e4893a72d314a2e37d6b67ce8dd05c67b9bbacad044b4f"),
+        "libandroid-spawn_0.3_x86_64.deb": ("liba/libandroid-spawn", "778b109cb78719faaae0643eee943146a5ab1056bf607036c5ea258636d11868"),
+    },
 }
 TERMUX_PREFIX = "data/data/com.termux/files/usr"
 
 
-def package_contents(directory, name):
-    pool, digest = PACKAGES[name]
+def package_contents(directory, name, pool, digest):
     path = directory / name
     if path.is_file():
         contents = path.read_bytes()
@@ -55,15 +61,17 @@ def read_file(archive, path):
 def main():
     android = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--abi", choices=PACKAGES, default="arm64-v8a")
     parser.add_argument("--packages-dir", type=Path, default=android.parent / "out/android-ollama-packages",
                         help="Local cache or folder with archived Termux .deb files")
     opts = parser.parse_args()
     opts.packages_dir.mkdir(parents=True, exist_ok=True)
-    versions = {name: package_contents(opts.packages_dir, name) for name in PACKAGES}
+    versions = {name.split("_")[0]: package_contents(opts.packages_dir, name, pool, digest)
+                for name, (pool, digest) in PACKAGES[opts.abi].items()}
 
     binaries = {}
     licenses = {"libcxx-LICENSE.txt": (android / "third-party/ollama/libcxx-LICENSE.txt").read_bytes()}
-    with data_archive(versions["ollama_0.40.21_aarch64.deb"]) as archive:
+    with data_archive(versions["ollama"]) as archive:
         binaries["libollama_bin.so"] = read_file(archive, "bin/ollama")
         binaries["libollama_llama_server.so"] = read_file(archive, "lib/ollama/llama-server")
         for member in archive.getmembers():
@@ -74,15 +82,15 @@ def main():
                 elif name.endswith("_LICENSE"):
                     licenses[f"{name}.txt"] = read_file(archive, f"lib/ollama/{name}")
         licenses["ollama-LICENSE.txt"] = read_file(archive, "share/doc/ollama/copyright")
-    with data_archive(versions["libandroid-spawn_0.3_aarch64.deb"]) as archive:
+    with data_archive(versions["libandroid-spawn"]) as archive:
         binaries["libandroid-spawn.so"] = read_file(archive, "lib/libandroid-spawn.so")
         licenses["libandroid-spawn-LICENSE.txt"] = read_file(archive, "share/doc/libandroid-spawn/LICENSE")
-    with data_archive(versions["libc++_30_aarch64.deb"]) as archive:
+    with data_archive(versions["libc++"]) as archive:
         binaries["libc++_shared.so"] = read_file(archive, "lib/libc++_shared.so")
 
-    generated = android / "build/generated/ollama"
+    generated = android / "build/generated" / ("ollama" if opts.abi == "arm64-v8a" else "ollama-x86_64")
     for relative_dir, files, pattern in (
-        ("jniLibs/arm64-v8a", binaries, "*.so"),
+        (f"jniLibs/{opts.abi}", binaries, "*.so"),
         ("assets/ollama-licenses", licenses, "*.txt"),
     ):
         target = generated / relative_dir

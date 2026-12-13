@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Manages an embedded arm64 Ollama server lifecycle directly inside the Ellen Android app:
+ * Manages an embedded Ollama server lifecycle directly inside the Ellen Android app:
  * - Auto-starts on demand when using http://127.0.0.1:11434 (no Termux / adb required).
  * - Downloads models directly inside the app via POST /api/pull with live progress.
  * - Immediately unloads models and stops ollama + llama-server when Ellen closes or switches
