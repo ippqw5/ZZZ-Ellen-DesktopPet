@@ -22,6 +22,7 @@ import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -89,6 +90,8 @@ public final class PetOverlayService extends Service {
 
     private SharedPreferences preferences;
     private AppOpsManager appOps;
+    private boolean watchingOverlayOp;
+    private boolean screenReceiverRegistered;
     private KeyguardManager keyguard;
     private PowerManager power;
     private WindowManager windows;
@@ -182,7 +185,10 @@ public final class PetOverlayService extends Service {
                     voice.stop();
                 }
                 if (paused && inputDialog != null) {
-                    inputDialog.dismiss();
+                    try {
+                        inputDialog.dismiss();
+                    } catch (IllegalArgumentException ignored) {
+                    }
                 }
             }
         }
@@ -275,7 +281,17 @@ public final class PetOverlayService extends Service {
         PetOverlayService instance = activeInstance;
         if (instance != null && instance.pet != null) {
             instance.applyFrameRateCap(fps);
-            instance.windows.updateViewLayout(instance.pet, instance.params);
+            instance.updatePetLayout();
+        }
+    }
+
+    private void updatePetLayout() {
+        if (pet == null || params == null || windows == null || !pet.isAttachedToWindow()) {
+            return;
+        }
+        try {
+            windows.updateViewLayout(pet, params);
+        } catch (IllegalArgumentException | WindowManager.BadTokenException ignored) {
         }
     }
 
@@ -427,8 +443,15 @@ public final class PetOverlayService extends Service {
         keyguard = getSystemService(KeyguardManager.class);
         power = getSystemService(PowerManager.class);
         appOps = getSystemService(AppOpsManager.class);
-        appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, getPackageName(),
-                overlayPermissionWatcher);
+        if (appOps != null) {
+            try {
+                appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, getPackageName(),
+                        overlayPermissionWatcher);
+                watchingOverlayOp = true;
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Cannot watch overlay AppOps mode", e);
+            }
+        }
 
         IntentFilter screenEvents = new IntentFilter();
         screenEvents.addAction(Intent.ACTION_SCREEN_OFF);
@@ -439,6 +462,7 @@ public final class PetOverlayService extends Service {
         } else {
             registerReceiver(screenStateReceiver, screenEvents);
         }
+        screenReceiverRegistered = true;
     }
 
     @Override
@@ -452,15 +476,22 @@ public final class PetOverlayService extends Service {
             return START_NOT_STICKY;
         }
 
-        Notification notification = createNotification();
-        if (Build.VERSION.SDK_INT >= 34) {
-            int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        try {
+            Notification notification = createNotification();
+            if (Build.VERSION.SDK_INT >= 34) {
+                int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                }
+                startForeground(NOTIFICATION_ID, notification, fgsType);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
             }
-            startForeground(NOTIFICATION_ID, notification, fgsType);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        } catch (IllegalStateException | SecurityException startFailed) {
+            Log.e(TAG, "Cannot start overlay foreground service", startFailed);
+            updateStatus(R.string.overlay_failed);
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
         if (!Settings.canDrawOverlays(this)) {
@@ -471,6 +502,7 @@ public final class PetOverlayService extends Service {
                 updateStatus(R.string.pet_visible);
             } catch (RuntimeException openFailed) {
                 Log.e(TAG, "Cannot open the pet overlay", openFailed);
+                closeOverlay();
                 updateStatus(R.string.overlay_failed);
                 stopSelf();
             }
@@ -490,7 +522,7 @@ public final class PetOverlayService extends Service {
             pet.post(() -> {
                 if (pet != null) {
                     resizeOverlay();
-                    windows.updateViewLayout(pet, params);
+                    updatePetLayout();
                     positionFloatingBubble();
                     positionActionDock();
                 }
@@ -504,8 +536,20 @@ public final class PetOverlayService extends Service {
             activeInstance = null;
         }
         EllenConversationManager.get(this).removeListener(overlayChatListener);
-        unregisterReceiver(screenStateReceiver);
-        appOps.stopWatchingMode(overlayPermissionWatcher);
+        if (screenReceiverRegistered) {
+            screenReceiverRegistered = false;
+            try {
+                unregisterReceiver(screenStateReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        if (watchingOverlayOp && appOps != null) {
+            watchingOverlayOp = false;
+            try {
+                appOps.stopWatchingMode(overlayPermissionWatcher);
+            } catch (RuntimeException ignored) {
+            }
+        }
         mainHandler.removeCallbacksAndMessages(null);
         if (voice != null) {
             voice.stop();
@@ -554,7 +598,11 @@ public final class PetOverlayService extends Service {
             showFloatingBubble("需要麦克风权限，正在打开应用授权…", true);
             Intent open = new Intent(this, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(open);
+            try {
+                startActivity(open);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Cannot open MainActivity for mic permission", e);
+            }
             return;
         }
         OfflineVoiceEngine engine = OfflineVoiceEngine.get(this);
@@ -614,12 +662,14 @@ public final class PetOverlayService extends Service {
     }
 
     private boolean canShowPet() {
-        return power.isInteractive() && !keyguard.isKeyguardLocked();
+        return (power == null || power.isInteractive())
+                && (keyguard == null || !keyguard.isKeyguardLocked());
     }
 
     private void openOverlay() {
-        Display display = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-        Context windowContext = createDisplayContext(display);
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        Display display = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
+        Context windowContext = display != null ? createDisplayContext(display) : this;
         int overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
         if (Build.VERSION.SDK_INT >= 30) {
             windowContext = windowContext.createWindowContext(overlayType, null);
@@ -752,7 +802,7 @@ public final class PetOverlayService extends Service {
         if (inputDialog != null || !canShowPet()) {
             return;
         }
-        Dialog dialog = new Dialog(windowContext, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        Dialog dialog = new Dialog(windowContext, android.R.style.Theme_Material_Dialog_NoActionBar);
         dialog.setContentView(R.layout.overlay_input);
         dialog.setCanceledOnTouchOutside(true);
         EditText input = dialog.findViewById(R.id.chat_input);
@@ -787,7 +837,7 @@ public final class PetOverlayService extends Service {
         input.requestFocus();
         try {
             dialog.show();
-        } catch (WindowManager.BadTokenException e) {
+        } catch (RuntimeException e) {
             Log.w(TAG, "Cannot open overlay text input", e);
             showFloatingBubble(getString(R.string.overlay_input_failed), true);
             return;
@@ -876,6 +926,13 @@ public final class PetOverlayService extends Service {
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 31) {
+            InputManager inputManager = getSystemService(InputManager.class);
+            float maxAlpha = inputManager != null
+                    ? inputManager.getMaximumObscuringOpacityForTouch()
+                    : 0.8f;
+            lp.alpha = Math.min(1f, Math.max(0f, maxAlpha));
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             lp.setFitInsetsTypes(safeInsetTypes());
             lp.setFitInsetsIgnoringVisibility(true);
@@ -1071,7 +1128,7 @@ public final class PetOverlayService extends Service {
             maxX = newMaxX;
             maxY = newMaxY;
             scale = (float) newHeight / Math.max(1, baseHeight);
-            windows.updateViewLayout(pet, params);
+            updatePetLayout();
             positionFloatingBubble();
             positionActionDock();
         }
@@ -1126,7 +1183,7 @@ public final class PetOverlayService extends Service {
                         }
                         params.x = Math.max(0, Math.min(maxX, originWindowX + dx));
                         params.y = Math.max(0, Math.min(maxY, originWindowY + dy));
-                        windows.updateViewLayout(pet, params);
+                        updatePetLayout();
                         positionFloatingBubble();
                         positionActionDock();
                     }
@@ -1243,7 +1300,10 @@ public final class PetOverlayService extends Service {
 
     private void closeOverlay() {
         if (inputDialog != null) {
-            inputDialog.dismiss();
+            try {
+                inputDialog.dismiss();
+            } catch (IllegalArgumentException ignored) {
+            }
             inputDialog = null;
         }
         LinearLayout oldDock = actionDock;
@@ -1267,8 +1327,11 @@ public final class PetOverlayService extends Service {
         PetWebView oldPet = pet;
         pet = null;
         if (oldPet != null) {
-            if (oldPet.getParent() != null) {
-                windows.removeViewImmediate(oldPet);
+            if (oldPet.getParent() != null && windows != null) {
+                try {
+                    windows.removeViewImmediate(oldPet);
+                } catch (IllegalArgumentException ignored) {
+                }
             }
             oldPet.destroy();
         }

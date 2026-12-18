@@ -30,6 +30,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Collections;
@@ -644,7 +645,11 @@ final class OfflineVoiceEngine {
         if (!target.isDirectory()) {
             File staging = new File(root, group + ".tmp");
             copyVoiceAssets("voice-models/" + group, staging);
-            Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException fallback) {
+                Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
         }
         return root;
     }

@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.view.WindowManager;
 
 /**
  * Lightweight translucent proxy activity launched from Ellen's floating overlay photo button.
@@ -52,7 +53,7 @@ public final class OverlayMediaActivity extends Activity {
 
     private void showPickerDialog() {
         String[] choices = {"拍照给艾莲看", "从相册上传图片"};
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("发图片给艾莲")
                 .setItems(choices, (d, which) -> {
                     waitingForResult = true;
@@ -65,7 +66,11 @@ public final class OverlayMediaActivity extends Activity {
                 .setNegativeButton("取消", (d, which) -> finishQuietly())
                 .create();
         dialog.setOnCancelListener(d -> finishQuietly());
-        dialog.show();
+        try {
+            dialog.show();
+        } catch (WindowManager.BadTokenException e) {
+            finishQuietly();
+        }
     }
 
     private void launchCamera() {
@@ -91,7 +96,7 @@ public final class OverlayMediaActivity extends Activity {
         intent.setType("image/*");
         try {
             startActivityForResult(intent, REQUEST_PICK_IMAGE);
-        } catch (ActivityNotFoundException e) {
+        } catch (ActivityNotFoundException | SecurityException e) {
             PetOverlayService.showFloatingBubbleText("无法打开系统相册", true);
             finishQuietly();
         }

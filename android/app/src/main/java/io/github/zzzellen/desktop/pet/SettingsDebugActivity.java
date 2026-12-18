@@ -304,7 +304,7 @@ public final class SettingsDebugActivity extends Activity {
         findViewById(R.id.btn_open_accessibility).setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (ActivityNotFoundException e) {
+            } catch (ActivityNotFoundException | SecurityException e) {
                 screenServiceStatus.setText("无法打开系统无障碍设置，请手动在系统设置中开启");
             }
         });
@@ -369,7 +369,7 @@ public final class SettingsDebugActivity extends Activity {
             if (cur.isEmpty()) {
                 return;
             }
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle("确认清空长期记忆？")
                     .setMessage("将删除全部 " + cur.size() + " 条长期记忆，删除后艾莲将不再记得这些内容。")
                     .setNegativeButton("取消", null)
@@ -475,7 +475,8 @@ public final class SettingsDebugActivity extends Activity {
     }
 
     private void renderOllamaModelTable() {
-        if (ollamaModelsTable == null || !EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId)) {
+        if (isDestroyed() || ollamaModelsTable == null
+                || !EllenLlmConfig.Preset.OLLAMA.id.equals(selectedPresetId)) {
             return;
         }
         ollamaModelsTable.removeAllViews();
@@ -618,7 +619,8 @@ public final class SettingsDebugActivity extends Activity {
     }
 
     private void confirmDeleteOllamaModel(String baseUrl, EllenLlmClient.OllamaModel model) {
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("确认删除模型？")
                 .setMessage("将从手机删除 " + model.summary + " 并释放对应存储空间，之后需要时可重新下载。")
                 .setNegativeButton("取消", null)
@@ -797,6 +799,7 @@ public final class SettingsDebugActivity extends Activity {
     }
 
     private void showMemoryEditorDialog(EllenMemoryStore.Item existing) {
+        if (isFinishing() || isDestroyed()) return;
         float d = getResources().getDisplayMetrics().density;
         int padH = Math.round(20 * d);
         int padV = Math.round(12 * d);
@@ -843,7 +846,7 @@ public final class SettingsDebugActivity extends Activity {
         }
         form.addView(valInput);
 
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(existing == null ? "新增长期记忆" : "编辑长期记忆")
                 .setView(form)
                 .setNegativeButton("取消", null)

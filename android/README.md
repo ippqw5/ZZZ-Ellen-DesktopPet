@@ -6,7 +6,7 @@
 
 ## 使用
 
-1. 在 Android 12+ 的 ARM64 设备上打开「艾莲桌宠」。系统 WebView 需支持 WebGL 2。
+1. 在 Android 11+ 的 ARM64 设备上打开「艾莲桌宠」。系统 WebView 需支持 WebGL 2。
 2. 轻触「允许悬浮窗」，允许艾莲桌宠在其他应用上层显示。返回后轻触「显示艾莲」。
 3. 单指拖动可拎起并移动艾莲，双指捏合可在 `0.55×`–`2.0×` 间缩放，轻触可触发事件语音并同步口型。建议用同一只手的两根手指同向滑动来旋转视角，双指轻点回正。浮窗范围以外的触摸由下方应用接收。
 4. 在主界面开关「事件语音」或切换「普通 / 增强」渲染。在「帧率上限」选择 30（默认）、60 或 120 FPS，浮窗立即生效并记住选择。实际帧率受屏幕刷新率和系统调度限制。轻触「校服」「女仆装」换装，轻触「站立」「坐下」切换姿势，用「西瓜头」开关控制头盔。位置、缩放、视角、服装、姿势、头盔、语音开关和渲染模式会自动保存。
@@ -18,9 +18,9 @@
 
 ## 验证范围
 
-Android 12（API 31）x86_64 模拟器已通过设置、离线语音识别与合成、内置 Ollama 本地对话和长期记忆回归测试。Android 12 ARM64 真机仍待验证。
+Android 11（API 30）与 Android 12（API 31）x86_64 模拟器已通过设置、无障碍截屏、离线语音合成、内置 Ollama、悬浮窗交互、长期记忆与 Monkey 压测回归（Android 11 模拟器自带 WebView 83 将模拟器 GLES 翻译驱动列入 ES3 黑名单，实机需支持 WebGL 2 的系统 WebView）。Android 11 / 12 ARM64 真机仍待验证。
 
-此前使用 v1.0.0 调试版在 [Redmi Note 12 Turbo（Android 13）](benchmarks/performance/results/redmi-note-12-turbo.md) 和 [Redmi K100 Pro（Android 17，API 37）](benchmarks/performance/results/redmi-k100-pro.md) 上测试了悬浮窗渲染与语音对话，详见两份真机报告。
+ARM64 正式版已在 Redmi Note 12 Turbo（Android 13）完成全流程回归；此前使用 v1.0.0 调试版在 [Redmi Note 12 Turbo（Android 13）](benchmarks/performance/results/redmi-note-12-turbo.md) 和 [Redmi K100 Pro（Android 17，API 37）](benchmarks/performance/results/redmi-k100-pro.md) 上测试了悬浮窗渲染与语音对话，详见两份真机报告。
 
 ## 构建与安装
 
@@ -51,9 +51,9 @@ $apkFile = (Get-Content -Raw "$apkDir/output-metadata.json" | ConvertFrom-Json).
 adb install -r (Join-Path $apkDir $apkFile)
 ```
 
-### Android 12 模拟器验证
+### Android 11 / 12 模拟器验证
 
-在 x86_64 模拟器上使用同架构的语音库和 Ollama。Android 12 的 ARM 转译器在运行 ARM64 手机包时可能导致语音识别、合成或 Ollama 进程崩溃。准备好前述渲染资源、AAR 和下文的离线语音模型后，从仓库根目录运行以下命令。
+在 x86_64 模拟器上使用同架构的语音库和 Ollama。Android 11 / 12 的 ARM 转译器在运行 ARM64 手机包时可能导致语音识别、合成或 Ollama 进程崩溃。准备好前述渲染资源、AAR 和下文的离线语音模型后，从仓库根目录运行以下命令。
 
 ```powershell
 python android/prepare-bundled-ollama.py --abi x86_64

@@ -338,7 +338,7 @@ public final class MainActivity extends Activity {
 
     private void showImagePickerDialog() {
         String[] choices = {"拍照给艾莲看", "从相册选择图片"};
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("发图片给艾莲（自动压缩后传给 LLM）")
                 .setItems(choices, (dialog, which) -> {
                     if (which == 0) {
@@ -356,7 +356,7 @@ public final class MainActivity extends Activity {
         intent.setType("image/*");
         try {
             startActivityForResult(intent, REQUEST_PICK_IMAGE);
-        } catch (ActivityNotFoundException e) {
+        } catch (ActivityNotFoundException | SecurityException e) {
             showLiveStatus("无法打开系统相册");
         }
     }
@@ -617,8 +617,12 @@ public final class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName()));
             try {
                 startActivity(settings);
-            } catch (ActivityNotFoundException unavailable) {
-                status.setText(R.string.overlay_failed);
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+                } catch (ActivityNotFoundException | SecurityException fallbackFailed) {
+                    status.setText(R.string.overlay_failed);
+                }
             }
             return;
         }

@@ -34,6 +34,7 @@ final class AboutDialog {
     private AboutDialog() {}
 
     static void show(Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
         View content = activity.getLayoutInflater().inflate(R.layout.dialog_about, null);
         TextView version = content.findViewById(R.id.about_version);
         Button repository = content.findViewById(R.id.about_repository);
@@ -45,7 +46,7 @@ final class AboutDialog {
         repository.setText(activity.getString(R.string.about_github, REPOSITORY));
         repository.setOnClickListener(v -> open(activity, Uri.parse(REPOSITORY)));
 
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(R.string.about_entry)
                 .setIcon(R.mipmap.ic_launcher)
                 .setView(content)
@@ -90,7 +91,7 @@ final class AboutDialog {
     private static void open(Activity activity, Uri uri) {
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
-        } catch (ActivityNotFoundException e) {
+        } catch (ActivityNotFoundException | SecurityException e) {
             Toast.makeText(activity, R.string.about_open_failed, Toast.LENGTH_SHORT).show();
         }
     }
